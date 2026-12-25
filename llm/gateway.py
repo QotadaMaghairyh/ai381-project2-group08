@@ -8,7 +8,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from llm.telemetry import new_trace_id, span
+from llm.telemetry import new_trace_id, record_mlflow_span, span
 
 UPSTREAM_URL = os.getenv("LLM_UPSTREAM", "http://ollama:11434").rstrip("/")
 DEFAULT_MODEL = os.getenv("LLM_MODEL", "qwen2.5:1.5b")
@@ -83,6 +83,7 @@ async def chat_completions(req: ChatCompletionRequest) -> dict[str, Any]:
             METRICS["llm_errors_total"] += 1.0
             rec["status"] = "error"
             raise HTTPException(status_code=502, detail=f"upstream error: {type(exc).__name__}") from exc
+    record_mlflow_span(rec)
 
     elapsed = time.perf_counter() - start
     prompt_tokens = float(data.get("prompt_eval_count") or 0)

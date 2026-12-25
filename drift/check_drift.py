@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Iterable
 
 
@@ -39,18 +40,35 @@ def evaluate_drift(expected: Iterable[float], actual: Iterable[float], threshold
 
 
 def _cli() -> None:
-    import argparse, csv, json
+    import argparse
+    import csv
+    import json
+
     p = argparse.ArgumentParser(description="Compute PSI drift between two CSV columns.")
     p.add_argument("--expected", required=True)
     p.add_argument("--actual", required=True)
     p.add_argument("--column", required=True)
     p.add_argument("--threshold", type=float, default=0.2)
+    p.add_argument("--textfile-out", default="")
     args = p.parse_args()
+
     def _load(path: str) -> list[float]:
         with open(path, newline="", encoding="utf-8") as f:
             return [float(r[args.column]) for r in csv.DictReader(f) if r.get(args.column) not in (None, "")]
+
     res = evaluate_drift(_load(args.expected), _load(args.actual), threshold=args.threshold)
-    print(json.dumps({"column": args.column, **res}))
+    out = {"column": args.column, **res}
+    if args.textfile_out:
+        prom = (
+            "# HELP churn_feature_psi Population Stability Index for numeric drift features\n"
+            "# TYPE churn_feature_psi gauge\n"
+            f'churn_feature_psi{{feature="{args.column}"}} {res["psi"]}\n'
+        )
+        out_path = Path(args.textfile_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(prom, encoding="utf-8")
+    print(json.dumps(out))
+
 
 if __name__ == "__main__":
     _cli()
