@@ -14,3 +14,8 @@
 ## Fault Injection & Triage
 - Simulate upstream outage by stopping/pointing `LLM_UPSTREAM` to an unreachable port; expect `502`/`503` from `llm-gateway` and incremented error counters without leaking secrets or raw PII in telemetry.
 - Check `drift/check_drift.py` PSI output alongside `monitoring/slo-alerts.yaml` and `monitoring/grafana-dashboard.json`.
+
+## Verified Runs (2026-12-25)
+- Drift PSI (`tenure_months`, `churn_v1.csv` vs `churn_v2.csv`): `psi=0.015764`, `threshold=0.2`, `drifted=False`.
+- Gateway `/health`: `200` on `llm-gateway-5c567cf5f6-z4n52` (port `8000`, Service `8001`).
+- GitOps & Monitoring: Argo CD `churn-assistant-student3` (`Synced`), `kube-prometheus-stack` running in `monitoring` with `churn-grafana-dashboard` and `churn-assistant-slo-rules`.
