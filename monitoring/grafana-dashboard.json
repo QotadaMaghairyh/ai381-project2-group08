@@ -42,7 +42,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "job:http_requests_success_rate:5m",
+          "expr": "job:llm_gateway_success_rate:5m",
           "legendFormat": "success_rate_5m"
         }
       ]

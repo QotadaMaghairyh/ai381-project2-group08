@@ -73,17 +73,22 @@ async def chat_completions(req: ChatCompletionRequest) -> dict[str, Any]:
         "options": {"temperature": req.temperature},
     }
 
-    with span("llm_gateway", trace_id=trace_id, attributes={"model": model}) as rec:
-        try:
+    rec: dict[str, Any] = {}
+    try:
+        with span("llm_gateway", trace_id=trace_id, attributes={"model": model}) as span_rec:
+            rec = span_rec
             async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
                 resp = await client.post(f"{UPSTREAM_URL}/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
-        except httpx.HTTPError as exc:
-            METRICS["llm_errors_total"] += 1.0
-            rec["status"] = "error"
-            raise HTTPException(status_code=502, detail=f"upstream error: {type(exc).__name__}") from exc
-    record_mlflow_span(rec)
+    except httpx.HTTPError as exc:
+        METRICS["llm_errors_total"] += 1.0
+        rec["status"] = "error"
+        raise HTTPException(status_code=502, detail=f"upstream error: {type(exc).__name__}") from exc
+    finally:
+        if rec:
+            rec.setdefault("duration_seconds", round(time.perf_counter() - start, 6))
+            record_mlflow_span(rec)
 
     elapsed = time.perf_counter() - start
     prompt_tokens = float(data.get("prompt_eval_count") or 0)

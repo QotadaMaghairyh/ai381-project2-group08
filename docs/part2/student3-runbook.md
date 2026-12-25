@@ -19,3 +19,8 @@
 - Baseline commit on `main`: `733913251daf` (PR #4 merged; `llm-image-and-manifests` run `51839119175` succeeded).
 - Drift PSI (`tenure_months`, `churn_v1.csv` vs `churn_v2.csv`): `psi=0.015764`, `threshold=0.2`, `drifted=False`; CLI `--textfile-out` verified with `churn_feature_psi`.
 - Gateway & GitOps: `churn-assistant-student3` (`Synced / Healthy`), `service/llm-gateway` (`8001/TCP`), pod `llm-gateway-684cd8747f-bqnpg` (`1/1 Running`).
+
+## Post-PR5 Polish Notes
+- **Scraping & Drift:** Scrape `llm-gateway` with `job="llm-gateway"` and mount the drift textfile directory so `churn_feature_psi` is collected by Prometheus/node_exporter and surfaced in Grafana.
+- **MLflow Tracing:** Set `MLFLOW_TRACKING_URI` to the tracking server endpoint; `record_mlflow_span(rec)` is now invoked inside `finally` so both success and upstream error spans are recorded.
+- **Immutable Image Tag:** `deploy/overlays/student3/llm-gateway.yaml` pins `sha-4128edb0e0ae` instead of `latest`; verify the exact published GHCR tag before Argo CD sync.
