@@ -36,3 +36,21 @@ def population_stability_index(
 def evaluate_drift(expected: Iterable[float], actual: Iterable[float], threshold: float = 0.2) -> dict[str, object]:
     psi = population_stability_index(expected, actual)
     return {"psi": psi, "threshold": threshold, "drifted": psi >= threshold}
+
+
+def _cli() -> None:
+    import argparse, csv, json
+    p = argparse.ArgumentParser(description="Compute PSI drift between two CSV columns.")
+    p.add_argument("--expected", required=True)
+    p.add_argument("--actual", required=True)
+    p.add_argument("--column", required=True)
+    p.add_argument("--threshold", type=float, default=0.2)
+    args = p.parse_args()
+    def _load(path: str) -> list[float]:
+        with open(path, newline="", encoding="utf-8") as f:
+            return [float(r[args.column]) for r in csv.DictReader(f) if r.get(args.column) not in (None, "")]
+    res = evaluate_drift(_load(args.expected), _load(args.actual), threshold=args.threshold)
+    print(json.dumps({"column": args.column, **res}))
+
+if __name__ == "__main__":
+    _cli()

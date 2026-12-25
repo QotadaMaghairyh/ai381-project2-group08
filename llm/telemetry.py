@@ -56,3 +56,19 @@ def span(
         raise
     finally:
         record["duration_seconds"] = round(time.perf_counter() - start, 6)
+
+
+def record_mlflow_span(record: dict[str, Any]) -> bool:
+    uri = mlflow_tracking_uri()
+    if not uri:
+        return False
+    try:
+        import mlflow
+        mlflow.set_tracking_uri(uri)
+        with mlflow.start_run(run_name=f"llm-span-{record.get('span', 'op')}", nested=True):
+            mlflow.log_param("trace_id", str(record.get("trace_id", "")))
+            mlflow.log_param("status", str(record.get("status", "ok")))
+            mlflow.log_metric("duration_seconds", float(record.get("duration_seconds", 0.0)))
+        return True
+    except Exception:
+        return False

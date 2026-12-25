@@ -1,6 +1,4 @@
-# Student 3 — Fault Injection & Recovery Log
-
-- Simulated upstream outage (`LLM_UPSTREAM` unreachable) -> expected `502`/`503` from `llm-gateway`, incremented error ratio, no raw PII.
-- Telemetry check: `[REDACTED_EMAIL]` | span status: `simulated_503`.
-- Drift check: `{'psi': 27.630993, 'threshold': 0.2, 'drifted': True}`.
-- Recovery: restore `LLM_UPSTREAM` to `http://ollama:11434` (or host/Compose endpoint) and verify error rate returns to baseline.
+# Student 3 — Fault Injection & Recovery (Group 08)
+- Scenario: Point `LLM_UPSTREAM` away from `http://ollama:11434` (or stop upstream) to simulate gateway errors.
+- Detection: Watch `llm_errors_total` / `job:http_requests_success_rate:5m` in Grafana and `ChurnAssistantSLOBreach` alert.
+- Recovery: Restore `LLM_UPSTREAM` to `http://ollama:11434` (or Compose/host endpoint), re-verify `/health` (200), and confirm Argo CD `Synced` status.
