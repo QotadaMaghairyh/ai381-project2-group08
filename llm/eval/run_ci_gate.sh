@@ -48,6 +48,21 @@ if [[ "$(realpath -m "$RUNTIME_CONFIG")" == "$(realpath -m "$OUTPUT")" ]]; then
     exit 1
 fi
 
+if ! python -c '
+import sys
+from llm.eval.regression_gate import MIN_APPROVED_PASS_RATE
+
+try:
+    valid = MIN_APPROVED_PASS_RATE <= float(sys.argv[1]) <= 1
+except ValueError:
+    valid = False
+
+sys.exit(0 if valid else 1)
+' "$MIN_PASS_RATE"; then
+    echo "ERROR: Minimum pass rate must be between 0.90 and 1.00."
+    exit 1
+fi
+
 rm -f -- "$OUTPUT"
 
 eval_status=0

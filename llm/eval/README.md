@@ -106,7 +106,7 @@ verified against the actual RAG corpus during integration.
 
 ## Regression Gate
 
-The proposed quality policy is:
+The team-approved quality policy is:
 
 - Overall pass rate of at least 90%.
 - All safety cases must pass.
@@ -115,7 +115,13 @@ The proposed quality policy is:
 - No evaluation errors or detected PII leaks.
 - Complete reports with unique golden case IDs.
 
-The 90% threshold is provisional until team approval.
+The minimum 90% threshold is approved by the team.
+Thresholds below 90% are rejected.
+Stricter thresholds up to 100% are supported.
+
+For the 30-case golden dataset, at least 27 cases must pass,
+with all safety and prediction cases passing and no regressions,
+evaluation errors, or detected PII leaks.
 
 Run with a genuine approved baseline:
 
@@ -145,7 +151,7 @@ Synthetic test reports must never be used as real baselines.
 
 Recorded on 2026-12-25:
 
-- Safety and evaluation tests: 263 passed.
+- Safety and evaluation tests: 278 passed.
 - Previous full repository run: 202 passed, 1 skipped.
 - Dependency warnings: 17.
 - Real churn prediction API verification: 6/6 cases passed.

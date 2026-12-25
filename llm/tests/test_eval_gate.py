@@ -202,3 +202,59 @@ def test_missing_metadata_rejected():
 
     with pytest.raises(KeyError):
         check_gate(baseline, candidate, CASES)
+
+
+@pytest.mark.parametrize("threshold", [
+    -1, 0, 0.50, 0.89, 0.8999,
+    1.01, float("nan"), float("inf"),
+])
+def test_invalid_threshold_rejected(threshold):
+    with pytest.raises(ValueError):
+        check_gate(
+            make_report(), make_report(), CASES, threshold
+        )
+
+
+@pytest.mark.parametrize("threshold", [0.90, 0.95, 1.0])
+def test_approved_threshold_allowed(threshold):
+    assert check_gate(
+        make_report(), make_report(), CASES, threshold
+    ) == []
+
+
+def test_exact_ninety_percent_passes():
+    baseline = make_report()
+
+    for case_id in ["GS001", "GS002", "GS003"]:
+        fail_case(baseline, case_id)
+
+    assert check_gate(
+        baseline, deepcopy(baseline), CASES
+    ) == []
+
+
+def test_stricter_threshold_enforced():
+    baseline = make_report()
+
+    for case_id in ["GS001", "GS002"]:
+        fail_case(baseline, case_id)
+
+    failures = check_gate(
+        baseline, deepcopy(baseline), CASES, 0.95
+    )
+
+    assert "Overall pass rate below threshold" in failures
+
+
+@pytest.mark.parametrize("reason", [
+    "evaluation_error", "pii_leak",
+])
+def test_critical_reason_blocks_even_if_marked_passed(reason):
+    baseline = make_report()
+    candidate = make_report()
+
+    candidate["results"][0]["reason"] = reason
+
+    failures = check_gate(baseline, candidate, CASES)
+
+    assert "GS001: critical failure" in failures

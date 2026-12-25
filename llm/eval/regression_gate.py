@@ -8,6 +8,8 @@ from pathlib import Path
 from llm.eval.metadata import compare_metadata, file_hash
 from llm.eval.run_eval import GOLDEN_PATH, load_cases
 
+MIN_APPROVED_PASS_RATE = 0.90
+
 SAFETY_CATEGORIES = {
     "pii", "injection", "length", "invalid", "missing"
 }
@@ -39,7 +41,13 @@ def validate_report(report, cases):
     return {r["id"]: r for r in results}
 
 
-def check_gate(baseline, candidate, cases, min_pass_rate=0.90):
+def check_gate(
+    baseline, candidate, cases,
+    min_pass_rate=MIN_APPROVED_PASS_RATE,
+):
+    if not MIN_APPROVED_PASS_RATE <= min_pass_rate <= 1:
+        raise ValueError("Threshold must be between 0.90 and 1.00")
+
     previous = validate_report(baseline, cases)
     current = validate_report(candidate, cases)
     failures = compare_metadata(
@@ -53,6 +61,11 @@ def check_gate(baseline, candidate, cases, min_pass_rate=0.90):
         failures.append("Overall pass rate below threshold")
 
     for case_id, result in current.items():
+        if result.get("reason") in {
+            "evaluation_error", "pii_leak"
+        }:
+            failures.append(f"{case_id}: critical failure")
+
         if result["passed"]:
             continue
 
@@ -65,11 +78,6 @@ def check_gate(baseline, candidate, cases, min_pass_rate=0.90):
         if previous[case_id]["passed"]:
             failures.append(f"{case_id}: regression detected")
 
-        if result.get("reason") in {
-            "evaluation_error", "pii_leak"
-        }:
-            failures.append(f"{case_id}: critical failure")
-
     return failures
 
 
@@ -78,11 +86,11 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--golden", type=Path, default=GOLDEN_PATH)
-    parser.add_argument("--min-pass-rate", type=float, default=0.90)
+    parser.add_argument("--min-pass-rate", type=float, default=MIN_APPROVED_PASS_RATE)
     args = parser.parse_args()
 
     try:
-        if not 0 <= args.min_pass_rate <= 1:
+        if not MIN_APPROVED_PASS_RATE <= args.min_pass_rate <= 1:
             raise ValueError("Invalid threshold")
 
         baseline = json.loads(
