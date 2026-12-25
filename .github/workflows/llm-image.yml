@@ -5,7 +5,20 @@ on:
     branches: [main]
     paths-ignore:
       - "**.md"
+  push:
+    branches: [main]
+    paths:
+      - "llm/**"
+      - "drift/**"
+      - "deploy/**"
+      - "monitoring/**"
+      - "Dockerfile.llm"
+      - ".github/workflows/llm-image.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   validate:
@@ -15,16 +28,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install minimal validators
+      - name: Install validators
         run: python -m pip install --upgrade pip pyyaml
       - name: Validate Python syntax, drift module, and manifests
         run: |
           python -m py_compile llm/telemetry.py llm/gateway.py drift/check_drift.py
           python -c "import json, yaml; yaml.safe_load(open('deploy/argocd/application.yaml')); yaml.safe_load(open('deploy/overlays/student3/kustomization.yaml')); list(yaml.safe_load_all(open('deploy/overlays/student3/llm-gateway.yaml'))); yaml.safe_load(open('monitoring/slo-alerts.yaml')); json.load(open('monitoring/grafana-dashboard.json')); print('ALL_MANIFESTS_OK')"
-      - name: Docker build dry-check (if Dockerfile.llm exists)
-        run: |
-          if [ -f Dockerfile.llm ]; then
-            docker build --check -f Dockerfile.llm . || docker build -f Dockerfile.llm -t llm-gateway:ci .
-          else
-            echo "Dockerfile.llm not present yet; skipping image build"
-          fi
+
+  build-and-push:
+    needs: validate
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set short SHA tag
+        id: meta
+        run: echo "sha_short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.llm
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/ai381-llm-gateway:sha-${{ steps.meta.outputs.sha_short }}
+            ghcr.io/${{ github.repository_owner }}/ai381-llm-gateway:${{ github.sha }}

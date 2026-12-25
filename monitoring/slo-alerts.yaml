@@ -5,17 +5,23 @@ metadata:
   namespace: monitoring
 spec:
   groups:
-  - name: llm-agent-slo
-    rules:
-    - record: job:http_requests_success_rate:5m
-      expr: sum(rate(http_requests_total{code!~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])),
-        1e-9)
-    - alert: ChurnAssistantSLOBreach
-      expr: job:http_requests_success_rate:5m < 0.99
-      for: 5m
-      labels:
-        severity: warning
-      annotations:
-        summary: 'SLO breach: success rate below 99% over 5m'
-        runbook: Check docs/part2/PART_ZERO.md and k8s/RUNBOOK.md for sync status,
-          traces, and rollback.
+    - name: llm-gateway-slo
+      rules:
+        - record: job:llm_gateway_success_rate:5m
+          expr: >
+            (
+              clamp_min(sum(rate(llm_requests_total{job="llm-gateway"}[5m])), 1e-9)
+              - sum(rate(llm_errors_total{job="llm-gateway"}[5m]))
+            )
+            /
+            clamp_min(sum(rate(llm_requests_total{job="llm-gateway"}[5m])), 1e-9)
+        - alert: ChurnAssistantSLOBreach
+          expr: >
+            sum(rate(llm_requests_total{job="llm-gateway"}[5m])) > 0
+            and job:llm_gateway_success_rate:5m < 0.99
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "LLM Gateway SLO breach: success rate below 99% over 5m"
+            runbook: "Check docs/part2/student3-runbook.md and docs/part2/student3-fault-injection.md for sync status, MLflow traces, and rollback."

@@ -65,9 +65,21 @@ def record_mlflow_span(record: dict[str, Any]) -> bool:
     try:
         import mlflow
         mlflow.set_tracking_uri(uri)
-        with mlflow.start_run(run_name=f"llm-span-{record.get('span', 'op')}", nested=True):
-            mlflow.log_param("trace_id", str(record.get("trace_id", "")))
-            mlflow.log_param("status", str(record.get("status", "ok")))
+        experiment = os.getenv("MLFLOW_EXPERIMENT_NAME", "ai381-llm-gateway")
+        mlflow.set_experiment(experiment)
+        span_name = str(record.get("span", "llm_gateway"))
+        attrs = {
+            "trace_id": str(record.get("trace_id", "")),
+            "status": str(record.get("status", "ok")),
+            "duration_seconds": str(record.get("duration_seconds", 0.0)),
+        }
+        if hasattr(mlflow, "start_span"):
+            with mlflow.start_span(name=span_name) as ml_span:
+                if hasattr(ml_span, "set_attributes"):
+                    ml_span.set_attributes(attrs)
+            return True
+        with mlflow.start_run(run_name=f"llm-span-{span_name}", nested=True):
+            mlflow.log_params(attrs)
             mlflow.log_metric("duration_seconds", float(record.get("duration_seconds", 0.0)))
         return True
     except Exception:
