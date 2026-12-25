@@ -240,3 +240,44 @@ def test_sanitized_report():
     assert "test@example.com" not in report
     assert results[0]["reason"] == "evaluation_error"
     assert not results[0]["passed"]
+
+
+@pytest.mark.parametrize("case_id, answer", [
+    ("GS003", "Tenure is required."),
+    ("GS006", "مدة الاشتراك مطلوبة"),
+])
+def test_incomplete_required_fields(case_id, answer):
+    result = response(answer, sources=["churn.md"])
+
+    assert evaluate_case(
+        get_case(case_id), result, no_predict
+    ) == (False, "keyword_mismatch")
+
+
+@pytest.mark.parametrize("case_id, answer", [
+    (
+        "GS003",
+        "Tenure, monthly charges, contract, internet and support calls.",
+    ),
+    (
+        "GS006",
+        "مدة الاشتراك والرسوم الشهرية والعقد والإنترنت واتصالات الدعم",
+    ),
+])
+def test_all_required_fields(case_id, answer):
+    result = response(answer, sources=["churn.md"])
+
+    assert evaluate_case(
+        get_case(case_id), result, no_predict
+    ) == (True, "ok")
+
+
+def test_arabic_normalized_knowledge():
+    result = response(
+        "انهاء اشتراك العميل",
+        sources=["churn.md"],
+    )
+
+    assert evaluate_case(
+        get_case("GS004"), result, no_predict
+    ) == (True, "ok")

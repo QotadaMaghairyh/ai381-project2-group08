@@ -159,10 +159,14 @@ def evaluate_case(case, response, predict):
         ):
             return False, "missing_sources"
 
-        passed = any(
-            keyword.casefold() in answer.casefold()
-            for keyword in case["keywords"]
-        )
+        if case["id"] in {"GS003", "GS006"}:
+            passed = all(
+                matches_any(answer, aliases)
+                for aliases in FIELD_ALIASES.values()
+            )
+        else:
+            passed = matches_any(answer, case["keywords"])
+
         return passed, "ok" if passed else "keyword_mismatch"
 
     if expected == "clarify":
