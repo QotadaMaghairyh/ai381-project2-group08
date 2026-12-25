@@ -152,7 +152,7 @@ Synthetic test reports must never be used as real baselines.
 Recorded on 2026-12-25:
 
 - Safety and evaluation tests: 278 passed.
-- Previous full repository run: 202 passed, 1 skipped.
+- Full repository tests after main synchronization: 303 passed, 1 skipped.
 - Dependency warnings: 17.
 - Real churn prediction API verification: 6/6 cases passed.
 - Ruff lint: passed.
@@ -214,3 +214,14 @@ checkout and must be verified against the evaluated agent
 during integration.
 
 Synthetic test reports are not production baselines.
+
+## Main synchronization verification
+
+- Integrated main commit: 7339132.
+- Merge conflicts: none.
+- Student 2 tests: 278 passed.
+- Full repository tests: 303 passed, 1 skipped.
+- Dependency warnings: 17.
+- Full test execution time: 10.05 seconds.
+- All four GitHub Actions YAML files parsed successfully.
+- Ruff, Bash syntax, and Git diff checks passed.
