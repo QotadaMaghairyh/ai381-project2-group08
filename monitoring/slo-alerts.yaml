@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/1
+kind: PrometheusRule
+metadata:
+  name: churn-assistant-slo
+  namespace: monitoring
+spec:
+  groups:
+  - name: llm-agent-slo
+    rules:
+    - record: job:http_requests_success_rate:5m
+      expr: sum(rate(http_requests_total{code!~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])),
+        1e-9)
+    - alert: ChurnAssistantSLOBreach
+      expr: job:http_requests_success_rate:5m < 0.99
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: 'SLO breach: success rate below 99% over 5m'
+        runbook: Check docs/part2/PART_ZERO.md and k8s/RUNBOOK.md for sync status,
+          traces, and rollback.
