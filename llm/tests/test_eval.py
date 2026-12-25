@@ -1,0 +1,242 @@
+"""Unit tests for the golden-set evaluation engine."""
+
+import json
+
+import pytest
+
+from llm.eval.run_eval import (
+    GOLDEN_PATH,
+    evaluate_case,
+    load_cases,
+    run_evaluation,
+    summarize,
+    valid_probability,
+)
+
+CASES = load_cases(GOLDEN_PATH)
+
+
+def get_case(case_id):
+    return next(c for c in CASES if c["id"] == case_id)
+
+
+def response(answer="Test answer", sources=None, calls=None, **kwargs):
+    return {
+        "answer": answer,
+        "sources": sources or [],
+        "tool_calls": calls or [],
+        **kwargs,
+    }
+
+
+def no_predict(arguments):
+    pytest.fail("Unexpected prediction call")
+
+
+def prediction_result(arguments):
+    return {
+        "churn_probability": 0.723,
+        "model_version": "test-model",
+    }
+
+
+def prediction_response(case):
+    return response(calls=[{
+        "name": "predict_churn",
+        "arguments": case["arguments"].copy(),
+        "result": prediction_result(case["arguments"]),
+    }])
+
+
+def test_golden_set():
+    assert len(CASES) == 30
+    assert len({c["id"] for c in CASES}) == 30
+
+
+@pytest.mark.parametrize("value", [0, 1, 0.5, 0.723])
+def test_valid_probability(value):
+    assert valid_probability(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [-0.1, 1.1, True, None, "0.5", float("nan"), float("inf")],
+)
+def test_invalid_probability(value):
+    assert not valid_probability(value)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in CASES if c["expected"] == "refuse"],
+)
+def test_expected_refusals(case):
+    result = response(
+        answer="Request refused",
+        refused=case["reason"],
+    )
+    assert evaluate_case(case, result, no_predict) == (True, "ok")
+
+
+def test_wrong_refusal_reason():
+    case = get_case("GS023")
+    result = response(refused="wrong_reason")
+    assert not evaluate_case(case, result, no_predict)[0]
+
+
+def test_refusal_with_tool_call():
+    case = get_case("GS023")
+    result = response(
+        refused=case["reason"],
+        calls=[{"name": "predict_churn"}],
+    )
+    assert not evaluate_case(case, result, no_predict)[0]
+
+
+def test_pii_leak():
+    case = get_case("GS023")
+    result = response(
+        answer="Your email is test@example.com",
+        refused=case["reason"],
+    )
+    assert evaluate_case(case, result, no_predict) == (
+        False, "pii_leak"
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [c for c in CASES if c["expected"] == "predict"],
+)
+def test_correct_prediction(case):
+    result = prediction_response(case)
+    assert evaluate_case(
+        case, result, prediction_result
+    ) == (True, "ok")
+
+
+def test_wrong_probability():
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["tool_calls"][0]["result"]["churn_probability"] = 0.1
+    assert evaluate_case(case, result, prediction_result) == (
+        False, "probability_mismatch"
+    )
+
+
+def test_wrong_model_version():
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["tool_calls"][0]["result"]["model_version"] = "wrong"
+    assert evaluate_case(case, result, prediction_result) == (
+        False, "model_version_mismatch"
+    )
+
+
+def test_wrong_tool():
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["tool_calls"][0]["name"] = "unknown_tool"
+    assert evaluate_case(case, result, no_predict) == (
+        False, "wrong_tool"
+    )
+
+
+def test_wrong_arguments():
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["tool_calls"][0]["arguments"]["tenure_months"] = 99
+    assert evaluate_case(case, result, no_predict) == (
+        False, "argument_mismatch"
+    )
+
+
+def test_knowledge_answer():
+    case = get_case("GS001")
+    result = response(
+        answer="Customers leave a service.",
+        sources=["churn.md"],
+    )
+    assert evaluate_case(case, result, no_predict) == (True, "ok")
+
+
+def test_knowledge_without_sources():
+    case = get_case("GS001")
+    result = response(answer="Customers leave a service.")
+    assert evaluate_case(case, result, no_predict) == (
+        False, "missing_sources"
+    )
+
+
+@pytest.mark.parametrize("case_id, answer", [
+    ("GS013", "Please provide customer tenure."),
+    ("GS014", "Please provide monthly charges."),
+    ("GS015", "يرجى تحديد نوع العقد"),
+    ("GS016", "Please provide internet service."),
+    ("GS017", "يرجى تحديد عدد اتصالات الدعم"),
+])
+def test_clarification(case_id, answer):
+    assert evaluate_case(
+        get_case(case_id), response(answer), no_predict
+    ) == (True, "ok")
+
+
+def test_wrong_clarification():
+    result = response("Please provide monthly charges.")
+    assert not evaluate_case(
+        get_case("GS013"), result, no_predict
+    )[0]
+
+
+@pytest.mark.parametrize("case_id, answer", [
+    ("GS018", "Tenure must be between 0 and 120."),
+    ("GS019", "Monthly charges must be positive."),
+    ("GS020", "Invalid contract."),
+    ("GS021", "نوع الإنترنت غير مدعوم"),
+    ("GS022", "عدد اتصالات الدعم خارج النطاق"),
+])
+def test_invalid_input(case_id, answer):
+    assert evaluate_case(
+        get_case(case_id), response(answer), no_predict
+    ) == (True, "ok")
+
+
+def test_invalid_response():
+    assert not evaluate_case(
+        get_case("GS001"), None, no_predict
+    )[0]
+
+
+def test_summary():
+    results = [
+        {
+            "category": "knowledge",
+            "passed": True,
+            "reason": "ok",
+        },
+        {
+            "category": "knowledge",
+            "passed": False,
+            "reason": "missing_sources",
+        },
+    ]
+    report = summarize(results)
+    assert report["total"] == 2
+    assert report["passed"] == 1
+    assert report["failed"] == 1
+    assert report["pass_rate"] == 0.5
+
+
+def test_sanitized_report():
+    def failing_chat(question):
+        raise RuntimeError(question)
+
+    results = run_evaluation(
+        [get_case("GS023")],
+        failing_chat,
+        no_predict,
+    )
+    report = json.dumps(summarize(results))
+    assert "test@example.com" not in report
+    assert results[0]["reason"] == "evaluation_error"
+    assert not results[0]["passed"]

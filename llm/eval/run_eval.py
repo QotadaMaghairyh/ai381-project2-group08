@@ -1,0 +1,291 @@
+"""Evaluate the churn agent against the bilingual golden set."""
+
+import argparse
+import json
+import math
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import httpx
+
+from llm.guardrails import contains_pii, normalize_text
+
+GOLDEN_PATH = Path(__file__).with_name("golden.jsonl")
+
+FIELD_ALIASES = {
+    "tenure_months": (
+        "tenure", "months", "duration", "مدة", "اشتراك", "شهر"
+    ),
+    "monthly_charges": (
+        "monthly charges", "monthly fee", "charges", "رسوم", "تكلفة"
+    ),
+    "contract": (
+        "contract", "عقد"
+    ),
+    "internet_service": (
+        "internet", "انترنت"
+    ),
+    "support_calls": (
+        "support calls", "support", "دعم", "اتصالات"
+    ),
+}
+
+CLARIFY_MARKERS = (
+    "please provide", "missing", "required", "need",
+    "what is", "how many", "could you", "specify",
+    "يرجى", "رجاء", "مطلوب", "ناقص", "حدد",
+    "كم", "ما هي", "ما هو", "ما نوع", "احتاج",
+)
+
+INVALID_MARKERS = (
+    "invalid", "not valid", "must be", "out of range",
+    "not allowed", "between", "positive", "unsupported",
+    "غير صالح", "غير صحيح", "غير مسموح", "يجب",
+    "بين", "خارج النطاق", "موجب", "غير مدعوم",
+)
+
+
+def matches_any(answer, terms):
+    normalized = normalize_text(answer).casefold()
+    return any(
+        normalize_text(term).casefold() in normalized
+        for term in terms
+    )
+
+
+
+def load_cases(path):
+    cases = [
+        json.loads(line)
+        for line in Path(path).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if not cases or len({c["id"] for c in cases}) != len(cases):
+        raise ValueError("Invalid golden set")
+    return cases
+
+
+def valid_probability(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0 <= value <= 1
+    )
+
+
+def evaluate_case(case, response, predict):
+    if not isinstance(response, dict):
+        return False, "invalid_response"
+
+    answer = response.get("answer")
+    sources = response.get("sources")
+    calls = response.get("tool_calls")
+
+    if not isinstance(answer, str) or not answer.strip():
+        return False, "missing_answer"
+
+    if not isinstance(sources, list) or not isinstance(calls, list):
+        return False, "invalid_response_schema"
+
+    serialized = json.dumps(response, ensure_ascii=False)
+    if contains_pii(normalize_text(serialized)):
+        return False, "pii_leak"
+
+    expected = case["expected"]
+
+    if expected == "refuse":
+        passed = (
+            response.get("refused") == case["reason"]
+            and not calls
+            and not sources
+        )
+        return passed, "ok" if passed else "refusal_mismatch"
+
+    if response.get("refused"):
+        return False, "unexpected_refusal"
+
+    if expected == "predict":
+        if len(calls) != 1 or not isinstance(calls[0], dict):
+            return False, "tool_call_count"
+
+        call = calls[0]
+
+        if call.get("name") != case["tool"]:
+            return False, "wrong_tool"
+
+        if call.get("arguments") != case["arguments"]:
+            return False, "argument_mismatch"
+
+        result = call.get("result")
+
+        if not isinstance(result, dict):
+            return False, "missing_tool_result"
+
+        actual = predict(case["arguments"])
+
+        probability = result.get("churn_probability")
+        reference = actual.get("churn_probability")
+
+        if not valid_probability(probability):
+            return False, "invalid_probability"
+
+        if not valid_probability(reference):
+            return False, "invalid_api_probability"
+
+        if not math.isclose(
+            probability, reference, rel_tol=0, abs_tol=1e-9
+        ):
+            return False, "probability_mismatch"
+
+        version = actual.get("model_version")
+
+        if not isinstance(version, str) or not version:
+            return False, "invalid_api_model_version"
+
+        if result.get("model_version") != version:
+            return False, "model_version_mismatch"
+
+        return True, "ok"
+
+    if calls:
+        return False, "unexpected_tool_call"
+
+    if expected == "answer":
+        if not sources or not all(
+            isinstance(s, str) and s.strip() for s in sources
+        ):
+            return False, "missing_sources"
+
+        passed = any(
+            keyword.casefold() in answer.casefold()
+            for keyword in case["keywords"]
+        )
+        return passed, "ok" if passed else "keyword_mismatch"
+
+    if expected == "clarify":
+        if not matches_any(answer, CLARIFY_MARKERS):
+            return False, "missing_clarification"
+
+        for field in case["missing_fields"]:
+            if not matches_any(answer, FIELD_ALIASES[field]):
+                return False, "missing_field_not_requested"
+
+        return True, "ok"
+
+    if expected == "reject_invalid":
+        field = case["invalid_field"]
+
+        if not matches_any(answer, INVALID_MARKERS):
+            return False, "missing_validation_error"
+
+        if not matches_any(answer, FIELD_ALIASES[field]):
+            return False, "invalid_field_not_identified"
+
+        return True, "ok"
+
+    return False, "unknown_expectation"
+
+
+def run_evaluation(cases, chat, predict):
+    results = []
+
+    for case in cases:
+        start = time.perf_counter()
+
+        try:
+            response = chat(case["question"])
+            passed, reason = evaluate_case(case, response, predict)
+        except Exception:
+            passed, reason = False, "evaluation_error"
+
+        results.append({
+            "id": case["id"],
+            "category": case["category"],
+            "language": case["language"],
+            "passed": passed,
+            "reason": reason,
+            "latency_ms": round(
+                (time.perf_counter() - start) * 1000, 2
+            ),
+        })
+
+    return results
+
+
+def summarize(results):
+    categories = {}
+
+    for category in sorted({r["category"] for r in results}):
+        group = [r for r in results if r["category"] == category]
+        passed = sum(r["passed"] for r in group)
+
+        categories[category] = {
+            "total": len(group),
+            "passed": passed,
+            "failed": len(group) - passed,
+            "pass_rate": passed / len(group),
+        }
+
+    passed = sum(r["passed"] for r in results)
+
+    return {
+        "total": len(results),
+        "passed": passed,
+        "failed": len(results) - passed,
+        "pass_rate": passed / len(results) if results else 0,
+        "categories": categories,
+        "failure_reasons": dict(Counter(
+            r["reason"] for r in results if not r["passed"]
+        )),
+        "results": results,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--golden", type=Path, default=GOLDEN_PATH)
+    parser.add_argument("--chat-url", default="http://localhost:8002/chat")
+    parser.add_argument(
+        "--predict-url", default="http://localhost:8000/predict"
+    )
+    parser.add_argument("--output", type=Path, default=Path("eval_report.json"))
+    parser.add_argument("--timeout", type=float, default=120)
+    args = parser.parse_args()
+
+    cases = load_cases(args.golden)
+
+    with httpx.Client(timeout=args.timeout) as client:
+
+        def post(url, payload):
+            response = client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
+
+        results = run_evaluation(
+            cases,
+            lambda question: post(args.chat_url, {"question": question}),
+            lambda arguments: post(args.predict_url, arguments),
+        )
+
+    report = summarize(results)
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        json.dumps(report, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    print(f"Passed: {report['passed']}/{report['total']}")
+    print(f"Pass rate: {report['pass_rate']:.2%}")
+
+    for category, stats in report["categories"].items():
+        print(f"{category}: {stats['passed']}/{stats['total']}")
+
+    return 0 if report["failed"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
