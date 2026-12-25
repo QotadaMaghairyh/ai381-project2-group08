@@ -68,7 +68,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "churn_prediction_psi",
+          "expr": "churn_feature_psi",
           "legendFormat": "psi_score"
         }
       ]
