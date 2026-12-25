@@ -293,12 +293,14 @@ class TestStudent3Observability(unittest.TestCase):
             gw.HTTPException = _FakeHTTPException
 
             with patch.object(gw, "record_mlflow_span", side_effect=lambda r: recorded_spans.append(dict(r))):
-                req = gw.ChatRequest(messages=[{"role": "user", "content": "hi"}])
+                msg = gw.ChatMessage(role="user", content="hi")
+                msg.model_dump = lambda: {"role": "user", "content": "hi"}
+                req = gw.ChatCompletionRequest(model="qwen2.5:1.5b", messages=[msg], temperature=0.0)
 
                 # 1. Success
                 _ScriptedClient.mode = "ok"
                 out = asyncio.run(gw.chat_completions(req))
-                self.assertEqual(out["message"]["content"], "ok")
+                self.assertEqual(out["choices"][0]["message"]["content"], "ok")
                 self.assertEqual(recorded_spans[-1]["status"], "ok")
 
                 # 2. Upstream failure + error counter + error span
@@ -313,7 +315,7 @@ class TestStudent3Observability(unittest.TestCase):
                 # 3. Recovery
                 _ScriptedClient.mode = "ok"
                 recovered = asyncio.run(gw.chat_completions(req))
-                self.assertEqual(recovered["message"]["content"], "ok")
+                self.assertEqual(recovered["choices"][0]["message"]["content"], "ok")
                 self.assertEqual(recorded_spans[-1]["status"], "ok")
 
 
