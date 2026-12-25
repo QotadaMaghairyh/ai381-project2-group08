@@ -320,3 +320,25 @@ def test_incorrect_answer_probability(answer):
     assert evaluate_case(
         case, result, prediction_result
     ) == (False, "answer_probability_mismatch")
+
+
+@pytest.mark.parametrize("answer, probability, expected", [
+    ("Churn probability: 100%", 1.0, True),
+    ("Churn probability: 0%", 0.0, True),
+    ("Churn probability: 1.0", 1.0, True),
+    ("Churn probability: 0.0", 0.0, True),
+    ("Churn probability: 1", 1.0, True),
+    ("Churn probability: 0", 0.0, True),
+    ("احتمال الانسحاب ١٠٠٪", 1.0, True),
+    ("احتمال الانسحاب ٠٪", 0.0, True),
+    ("Churn probability: 72.3% (0.1)", 0.723, False),
+    ("Churn probability: 72.3% (0.723)", 0.723, True),
+    ("Churn probability: 72.3% (1.5)", 0.723, False),
+    ("Churn probability: -72.3%", 0.723, False),
+    ("Churn probability: 100%", 0.0, False),
+    ("Churn probability: 0%", 1.0, False),
+])
+def test_probability_edge_cases(answer, probability, expected):
+    from llm.eval.run_eval import answer_matches_probability
+
+    assert answer_matches_probability(answer, probability) == expected

@@ -84,33 +84,34 @@ def answer_matches_probability(answer, probability):
         "01234567890123456789.%"
     ))
 
-    percentages = re.findall(
-        r"(?<![\w.\-+])(\d+(?:\.\d+)?)\s*%", normalized
-    )
-
-    if percentages:
-        return all(
-            math.isclose(
-                float(value) / 100,
-                probability,
-                rel_tol=0,
-                abs_tol=1e-9,
-            )
-            for value in percentages
-        )
+    pattern = r"(?<![\w.+-])([+-]?\d+(?:\.\d+)?)\s*%"
+    percentages = re.findall(pattern, normalized)
+    remaining = re.sub(pattern, " ", normalized)
 
     decimals = re.findall(
-        r"(?<![\w.\-+])([01]\.\d+)(?!\d|\.\d|\s*%)", normalized
+        r"(?<![\w.+-])([+-]?\d+\.\d+)(?!\d|\.\d)",
+        remaining,
     )
 
-    return bool(decimals) and all(
+    values = [float(value) / 100 for value in percentages]
+    values.extend(float(value) for value in decimals)
+
+    if not values:
+        boundary = re.search(
+            r"(?:probability|احتمال|هو|is|:)\s*([01])(?!\d|\.\d)",
+            remaining,
+        )
+        if boundary:
+            values.append(float(boundary.group(1)))
+
+    return bool(values) and all(
         math.isclose(
-            float(value),
+            value,
             probability,
             rel_tol=0,
             abs_tol=1e-9,
         )
-        for value in decimals
+        for value in values
     )
 
 
