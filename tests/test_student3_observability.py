@@ -311,12 +311,16 @@ class TestStudent3Observability(unittest.TestCase):
                 self.assertEqual(ctx.exception.status_code, 502)
                 self.assertEqual(gw.METRICS["llm_errors_total"], before_errors + 1.0)
                 self.assertEqual(recorded_spans[-1]["status"], "error")
+                self.assertIn("duration_seconds", recorded_spans[-1])
+                self.assertGreaterEqual(float(recorded_spans[-1]["duration_seconds"]), 0.0)
 
                 # 3. Recovery
                 _ScriptedClient.mode = "ok"
                 recovered = asyncio.run(gw.chat_completions(req))
                 self.assertEqual(recovered["choices"][0]["message"]["content"], "ok")
                 self.assertEqual(recorded_spans[-1]["status"], "ok")
+                self.assertIn("duration_seconds", recorded_spans[-1])
+                self.assertGreaterEqual(float(recorded_spans[-1]["duration_seconds"]), 0.0)
 
 
 if __name__ == "__main__":

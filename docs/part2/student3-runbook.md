@@ -23,4 +23,4 @@
 ## Post-PR5 Polish Notes
 - **Scraping & Drift:** Scrape `llm-gateway` with `job="llm-gateway"` and mount the drift textfile directory so `churn_feature_psi` is collected by Prometheus/node_exporter and surfaced in Grafana.
 - **MLflow Tracing:** Set `MLFLOW_TRACKING_URI` to the tracking server endpoint; `record_mlflow_span(rec)` is now invoked inside `finally` so both success and upstream error spans are recorded.
-- **Immutable Image Tag:** `deploy/overlays/student3/llm-gateway.yaml` pins `sha-4128edb` instead of `latest`; verify the exact published GHCR tag before Argo CD sync.
+- **Immutable Image Tag:** `deploy/overlays/student3/llm-gateway.yaml` pins `sha-4128edb0e0ae` instead of `latest`; verify the exact published GHCR tag before Argo CD sync.
