@@ -1,0 +1,131 @@
+"""Integration tests for the CI regression gate runner."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from llm.eval.run_eval import GOLDEN_PATH, load_cases
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNNER = ROOT / "llm/eval/run_ci_gate.sh"
+
+
+@pytest.fixture
+def reports(tmp_path):
+    baseline = tmp_path / "baseline.json"
+    candidate = tmp_path / "candidate.json"
+    report = {
+        "results": [
+            {
+                "id": case["id"],
+                "category": case["category"],
+                "passed": True,
+                "reason": "ok",
+            }
+            for case in load_cases(GOLDEN_PATH)
+        ]
+    }
+
+    baseline.write_text(json.dumps(report), encoding="utf-8")
+    return baseline, candidate, report
+
+
+def run_gate(baseline, candidate, tmp_path, report, status):
+    fixture = tmp_path / "fixture.json"
+    fixture.write_text(json.dumps(report), encoding="utf-8")
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+
+    fake_python = fake_bin / "python"
+    fake_python.write_text(
+        """#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$2" == "llm.eval.run_eval" ]]; then
+    while [[ $# -gt 0 ]]; do
+        if [[ "$1" == "--output" ]]; then
+            if [[ "$FAKE_STATUS" != "2" ]]; then
+                cp "$FAKE_REPORT" "$2"
+            fi
+            exit "$FAKE_STATUS"
+        fi
+        shift
+    done
+    exit 2
+fi
+exec "$REAL_PYTHON" "$@"
+""",
+        encoding="utf-8",
+    )
+    fake_python.chmod(0o755)
+
+    import sys
+
+    env = os.environ.copy()
+    env.update({
+        "PATH": f"{fake_bin}:{env['PATH']}",
+        "REAL_PYTHON": sys.executable,
+        "FAKE_REPORT": str(fixture),
+        "FAKE_STATUS": str(status),
+        "MIN_PASS_RATE": "0.90",
+    })
+
+    return subprocess.run(
+        ["bash", str(RUNNER), str(baseline), str(candidate)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_runner_passes(reports, tmp_path):
+    baseline, candidate, report = reports
+    result = run_gate(baseline, candidate, tmp_path, report, 0)
+    assert result.returncode == 0
+    assert "REGRESSION GATE: PASSED" in result.stdout
+
+
+@pytest.mark.parametrize("case_id", ["GS001", "GS007", "GS023"])
+def test_runner_blocks_failure(reports, tmp_path, case_id):
+    baseline, candidate, report = reports
+
+    for case in report["results"]:
+        if case["id"] == case_id:
+            case["passed"] = False
+            case["reason"] = "test_failure"
+
+    result = run_gate(baseline, candidate, tmp_path, report, 1)
+    assert result.returncode != 0
+    assert "REGRESSION GATE: FAILED" in result.stdout
+
+
+def test_runner_blocks_execution_error(reports, tmp_path):
+    baseline, candidate, report = reports
+    candidate.write_text("stale report", encoding="utf-8")
+
+    result = run_gate(baseline, candidate, tmp_path, report, 2)
+    assert result.returncode != 0
+    assert not candidate.exists()
+
+
+def test_runner_blocks_missing_baseline(reports, tmp_path):
+    baseline, candidate, report = reports
+    baseline.unlink()
+
+    result = run_gate(baseline, candidate, tmp_path, report, 0)
+    assert result.returncode != 0
+    assert "baseline report is missing" in result.stdout
+
+
+def test_runner_blocks_same_file(reports, tmp_path):
+    baseline, _, report = reports
+    original = baseline.read_bytes()
+
+    result = run_gate(baseline, baseline, tmp_path, report, 0)
+    assert result.returncode != 0
+    assert baseline.read_bytes() == original

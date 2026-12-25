@@ -39,7 +39,8 @@ jobs:
           python -m pytest -q \
             llm/tests/test_guardrails.py \
             llm/tests/test_eval.py \
-            llm/tests/test_eval_gate.py
+            llm/tests/test_eval_gate.py \
+            llm/tests/test_eval_runner.py
 
       - name: Start real churn prediction API
         run: |
