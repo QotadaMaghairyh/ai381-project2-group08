@@ -115,6 +115,35 @@ def answer_matches_probability(answer, probability):
     )
 
 
+def arguments_match(arguments, expected):
+    if not isinstance(arguments, dict):
+        return False
+
+    if arguments.keys() != expected.keys():
+        return False
+
+    for field, reference in expected.items():
+        value = arguments[field]
+
+        if field in {"tenure_months", "support_calls"}:
+            if type(value) is not int:
+                return False
+
+        elif field == "monthly_charges":
+            if type(value) not in (int, float):
+                return False
+            if not math.isfinite(value):
+                return False
+
+        elif not isinstance(value, str):
+            return False
+
+        if value != reference:
+            return False
+
+    return True
+
+
 def evaluate_case(case, response, predict):
     if not isinstance(response, dict):
         return False, "invalid_response"
@@ -155,7 +184,9 @@ def evaluate_case(case, response, predict):
         if call.get("name") != case["tool"]:
             return False, "wrong_tool"
 
-        if call.get("arguments") != case["arguments"]:
+        if not arguments_match(
+            call.get("arguments"), case["arguments"]
+        ):
             return False, "argument_mismatch"
 
         result = call.get("result")

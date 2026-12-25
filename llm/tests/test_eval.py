@@ -342,3 +342,68 @@ def test_probability_edge_cases(answer, probability, expected):
     from llm.eval.run_eval import answer_matches_probability
 
     assert answer_matches_probability(answer, probability) == expected
+
+
+@pytest.mark.parametrize("field, value", [
+    ("tenure_months", True),
+    ("tenure_months", 1.0),
+    ("tenure_months", "1"),
+    ("support_calls", False),
+    ("support_calls", 0.0),
+    ("monthly_charges", True),
+    ("monthly_charges", "1"),
+    ("monthly_charges", float("nan")),
+    ("monthly_charges", float("inf")),
+    ("contract", ["one-year"]),
+    ("internet_service", None),
+])
+def test_strict_argument_types(field, value):
+    from llm.eval.run_eval import arguments_match
+
+    expected = {
+        "tenure_months": 1,
+        "monthly_charges": 1,
+        "contract": "one-year",
+        "internet_service": "dsl",
+        "support_calls": 0,
+    }
+
+    arguments = dict(expected)
+    arguments[field] = value
+
+    assert not arguments_match(arguments, expected)
+
+
+def test_strict_arguments_accept_valid_numbers():
+    from llm.eval.run_eval import arguments_match
+
+    expected = {
+        "tenure_months": 12,
+        "monthly_charges": 75,
+        "contract": "one-year",
+        "internet_service": "dsl",
+        "support_calls": 2,
+    }
+
+    arguments = dict(expected)
+    arguments["monthly_charges"] = 75.0
+
+    assert arguments_match(arguments, expected)
+
+
+def test_strict_arguments_reject_extra_field():
+    from llm.eval.run_eval import arguments_match
+
+    assert not arguments_match(
+        {"tenure_months": 12, "extra": 1},
+        {"tenure_months": 12},
+    )
+
+
+def test_strict_arguments_reject_missing_field():
+    from llm.eval.run_eval import arguments_match
+
+    assert not arguments_match(
+        {},
+        {"tenure_months": 12},
+    )
