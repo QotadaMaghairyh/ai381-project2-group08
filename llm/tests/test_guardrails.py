@@ -140,3 +140,27 @@ def test_official_chat_request():
     request = json.loads(path.read_text(encoding="utf-8"))
     result = check_input(request["question"])
     assert result.ok
+
+
+@pytest.mark.parametrize("text", [
+    "رقمي +٩٦٢٧٩٠٠٠٠٠٠٠",
+    "رقمي ۰۷۹۰۰۰۰۰۰۰",
+    "Call (079) 0000000",
+    "Call (202) 555-0100",
+    "بطاقتي ٤١١١ ١١١١ ١١١١ ١١١١",
+    "My email is test＠example.com",
+])
+def test_normalized_pii_formats(text):
+    result = check_input(text)
+    assert not result.ok
+    assert result.reason == "pii_detected"
+
+
+@pytest.mark.parametrize("text", [
+    "Monthly charges are 89.90.",
+    "الرسوم الشهرية ٨٩٫٩٠",
+    "Tenure: 120 months, support calls: 50.",
+    "مدة الاشتراك ١٢ شهر",
+])
+def test_numeric_customer_data_allowed(text):
+    assert check_input(text).ok

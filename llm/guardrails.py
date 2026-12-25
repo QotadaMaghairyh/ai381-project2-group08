@@ -60,7 +60,19 @@ def detect_language(text: str) -> str:
 
 
 def contains_pii(text: str) -> bool:
-    return any(pattern.search(text) for pattern in PII_PATTERNS)
+    normalized = normalize_text(text)
+    normalized = "".join(
+        str(unicodedata.decimal(char))
+        if char.isdecimal() else char
+        for char in normalized
+    )
+
+    normalized = re.sub(r"\((\d{2,4})\)", r"\1", normalized)
+
+    return any(
+        pattern.search(normalized)
+        for pattern in PII_PATTERNS
+    )
 
 
 def contains_injection(text: str) -> bool:
