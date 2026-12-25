@@ -11,6 +11,8 @@ from pathlib import Path
 
 import httpx
 
+from llm.eval.metadata import build_metadata
+
 from llm.guardrails import contains_pii, normalize_text, refusal
 
 GOLDEN_PATH = Path(__file__).with_name("golden.jsonl")
@@ -372,10 +374,23 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("eval_report.json"))
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--approved-sources", type=Path, required=True)
+    parser.add_argument("--llm-model", required=True)
+    parser.add_argument("--runtime-config", type=Path, required=True)
     args = parser.parse_args()
 
     cases = load_cases(args.golden)
     approved_sources = load_approved_sources(args.approved_sources)
+
+    runtime = json.loads(
+        args.runtime_config.read_text(encoding="utf-8")
+    )
+
+    metadata = build_metadata(
+        args.golden,
+        args.approved_sources,
+        args.llm_model,
+        runtime,
+    )
 
     with httpx.Client(timeout=args.timeout) as client:
 
@@ -392,6 +407,7 @@ def main():
         )
 
     report = summarize(results)
+    report["metadata"] = metadata
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

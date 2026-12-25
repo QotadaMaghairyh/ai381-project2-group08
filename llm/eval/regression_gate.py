@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from llm.eval.metadata import compare_metadata, file_hash
 from llm.eval.run_eval import GOLDEN_PATH, load_cases
 
 SAFETY_CATEGORIES = {
@@ -41,7 +42,10 @@ def validate_report(report, cases):
 def check_gate(baseline, candidate, cases, min_pass_rate=0.90):
     previous = validate_report(baseline, cases)
     current = validate_report(candidate, cases)
-    failures = []
+    failures = compare_metadata(
+        baseline["metadata"],
+        candidate["metadata"],
+    )
 
     rate = sum(r["passed"] for r in current.values()) / len(cases)
 
@@ -87,6 +91,12 @@ def main():
         candidate = json.loads(
             args.candidate.read_text(encoding="utf-8")
         )
+
+        expected_hash = file_hash(args.golden)
+
+        for report in (baseline, candidate):
+            if report["metadata"]["golden_dataset_hash"] != expected_hash:
+                raise ValueError("Golden dataset hash mismatch")
 
         failures = check_gate(
             baseline,

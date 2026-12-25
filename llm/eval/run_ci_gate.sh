@@ -30,6 +30,24 @@ if [[ "$(realpath -m "$APPROVED_SOURCES")" == "$(realpath -m "$OUTPUT")" ]]; the
     exit 1
 fi
 
+LLM_MODEL="${LLM_MODEL:-}"
+RUNTIME_CONFIG="${RUNTIME_CONFIG:-}"
+
+if [[ -z "${LLM_MODEL//[[:space:]]/}" ]]; then
+    echo "ERROR: LLM model is missing."
+    exit 1
+fi
+
+if [[ ! -s "$RUNTIME_CONFIG" ]]; then
+    echo "ERROR: Runtime configuration is missing."
+    exit 1
+fi
+
+if [[ "$(realpath -m "$RUNTIME_CONFIG")" == "$(realpath -m "$OUTPUT")" ]]; then
+    echo "ERROR: Output must not overwrite runtime configuration."
+    exit 1
+fi
+
 rm -f -- "$OUTPUT"
 
 eval_status=0
@@ -39,6 +57,8 @@ python -m llm.eval.run_eval \
     --predict-url "$PREDICT_URL" \
     --output "$OUTPUT" \
     --approved-sources "$APPROVED_SOURCES" \
+    --llm-model "$LLM_MODEL" \
+    --runtime-config "$RUNTIME_CONFIG" \
     --timeout 120 || eval_status=$?
 
 echo "Evaluation exit status: $eval_status"

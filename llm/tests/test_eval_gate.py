@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 
 from llm.eval.regression_gate import check_gate, validate_report
+from llm.eval.metadata import file_hash
 from llm.eval.run_eval import GOLDEN_PATH, load_cases
 
 CASES = load_cases(GOLDEN_PATH)
@@ -12,6 +13,14 @@ CASES = load_cases(GOLDEN_PATH)
 
 def make_report():
     return {
+        "metadata": {
+            "golden_dataset_hash": file_hash(GOLDEN_PATH),
+            "approved_sources_hash": "a" * 64,
+            "llm_model": "test-model",
+            "runtime_configuration": {"temperature": 0},
+            "git_commit_sha": "b" * 40,
+            "evaluation_timestamp": "2026-12-25T12:00:00+00:00",
+        },
         "results": [
             {
                 "id": case["id"],
@@ -154,3 +163,42 @@ def test_invalid_pass_status_rejected():
 
     with pytest.raises(ValueError):
         validate_report(report, CASES)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("golden_dataset_hash", "c" * 64),
+    ("approved_sources_hash", "d" * 64),
+    ("llm_model", "different-model"),
+    ("runtime_configuration", {"temperature": 0.5}),
+])
+def test_incompatible_metadata_blocks_gate(field, value):
+    baseline = make_report()
+    candidate = make_report()
+
+    candidate["metadata"][field] = value
+
+    failures = check_gate(baseline, candidate, CASES)
+
+    assert f"Metadata mismatch: {field}" in failures
+
+
+def test_different_commit_and_timestamp_allowed():
+    baseline = make_report()
+    candidate = make_report()
+
+    candidate["metadata"]["git_commit_sha"] = "c" * 40
+    candidate["metadata"]["evaluation_timestamp"] = (
+        "2026-12-25T13:00:00+00:00"
+    )
+
+    assert check_gate(baseline, candidate, CASES) == []
+
+
+def test_missing_metadata_rejected():
+    baseline = make_report()
+    candidate = make_report()
+
+    del candidate["metadata"]
+
+    with pytest.raises(KeyError):
+        check_gate(baseline, candidate, CASES)

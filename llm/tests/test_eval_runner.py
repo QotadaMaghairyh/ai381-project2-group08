@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from llm.eval.metadata import file_hash
 from llm.eval.run_eval import GOLDEN_PATH, load_cases
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,14 @@ def reports(tmp_path):
     baseline = tmp_path / "baseline.json"
     candidate = tmp_path / "candidate.json"
     report = {
+        "metadata": {
+            "golden_dataset_hash": file_hash(GOLDEN_PATH),
+            "approved_sources_hash": "a" * 64,
+            "llm_model": "test-model",
+            "runtime_configuration": {"temperature": 0},
+            "git_commit_sha": "b" * 40,
+            "evaluation_timestamp": "2026-12-25T12:00:00+00:00",
+        },
         "results": [
             {
                 "id": case["id"],
@@ -35,13 +44,21 @@ def reports(tmp_path):
 
 def run_gate(
     baseline, candidate, tmp_path, report, status,
-    with_sources=True,
+    with_sources=True, with_runtime=True, model="test-model",
 ):
     sources = tmp_path / "sources.json"
 
     if with_sources:
         sources.write_text(
             json.dumps(["churn.md"]),
+            encoding="utf-8",
+        )
+
+    runtime = tmp_path / "runtime.json"
+
+    if with_runtime:
+        runtime.write_text(
+            json.dumps({"temperature": 0}),
             encoding="utf-8",
         )
 
@@ -57,6 +74,12 @@ def run_gate(
 set -euo pipefail
 if [[ "$2" == "llm.eval.run_eval" ]]; then
     if [[ " $* " != *" --approved-sources $APPROVED_SOURCES "* ]]; then
+        exit 2
+    fi
+    if [[ " $* " != *" --llm-model $LLM_MODEL "* ]]; then
+        exit 2
+    fi
+    if [[ " $* " != *" --runtime-config $RUNTIME_CONFIG "* ]]; then
         exit 2
     fi
     while [[ $# -gt 0 ]]; do
@@ -86,6 +109,8 @@ exec "$REAL_PYTHON" "$@"
         "FAKE_STATUS": str(status),
         "MIN_PASS_RATE": "0.90",
         "APPROVED_SOURCES": str(sources),
+        "LLM_MODEL": model,
+        "RUNTIME_CONFIG": str(runtime),
     })
 
     return subprocess.run(
@@ -169,3 +194,41 @@ def test_runner_protects_approved_sources(reports, tmp_path):
 
     assert result.returncode != 0
     assert json.loads(sources.read_text()) == ["churn.md"]
+
+
+def test_runner_blocks_missing_model(reports, tmp_path):
+    baseline, candidate, report = reports
+
+    result = run_gate(
+        baseline, candidate, tmp_path, report, 0,
+        model="",
+    )
+
+    assert result.returncode != 0
+    assert "LLM model is missing" in result.stdout
+    assert not candidate.exists()
+
+
+def test_runner_blocks_missing_runtime(reports, tmp_path):
+    baseline, candidate, report = reports
+
+    result = run_gate(
+        baseline, candidate, tmp_path, report, 0,
+        with_runtime=False,
+    )
+
+    assert result.returncode != 0
+    assert "Runtime configuration is missing" in result.stdout
+    assert not candidate.exists()
+
+
+def test_runner_protects_runtime_config(reports, tmp_path):
+    baseline, _, report = reports
+    runtime = tmp_path / "runtime.json"
+
+    result = run_gate(
+        baseline, runtime, tmp_path, report, 0,
+    )
+
+    assert result.returncode != 0
+    assert json.loads(runtime.read_text()) == {"temperature": 0}

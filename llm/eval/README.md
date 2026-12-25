@@ -8,6 +8,7 @@ Student 2: Evaluation and Safety
 - llm/guardrails.py: bilingual input safety checks.
 - llm/eval/golden.jsonl: bilingual evaluation dataset.
 - llm/eval/run_eval.py: evaluation engine.
+- llm/eval/metadata.py: evaluation reproducibility metadata.
 - llm/eval/regression_gate.py: regression quality gate.
 - llm/eval/run_ci_gate.sh: fail-closed evaluation runner.
 - llm/tests/: safety and evaluation tests.
@@ -75,6 +76,7 @@ Prerequisites:
 - Running churn prediction API.
 - Running integrated chat agent.
 - Team-approved LLM model and configuration.
+- Runtime configuration JSON containing approved numeric settings.
 - Approved source list in JSON format, containing exact document filenames.
 
     python -m llm.eval.run_eval \
@@ -82,6 +84,8 @@ Prerequisites:
         --predict-url http://localhost:8000/predict \
         --output eval_report.json \
         --approved-sources approved_sources.json \
+        --llm-model "$LLM_MODEL" \
+        --runtime-config "$RUNTIME_CONFIG" \
         --timeout 120
 
 The evaluator verifies prediction tool arguments, probabilities,
@@ -122,6 +126,8 @@ Run with a genuine approved baseline:
 
 Or execute evaluation and the gate together:
 
+    LLM_MODEL="$LLM_MODEL" \
+    RUNTIME_CONFIG="$RUNTIME_CONFIG" \
     APPROVED_SOURCES=approved_sources.json \
     bash llm/eval/run_ci_gate.sh \
         baseline_report.json eval_report.json
@@ -139,8 +145,8 @@ Synthetic test reports must never be used as real baselines.
 
 Recorded on 2026-12-25:
 
-- Safety and evaluation tests: 177 passed.
-- Full repository tests: 202 passed, 1 skipped.
+- Safety and evaluation tests: 263 passed.
+- Previous full repository run: 202 passed, 1 skipped.
 - Dependency warnings: 17.
 - Real churn prediction API verification: 6/6 cases passed.
 - Ruff lint: passed.
@@ -163,3 +169,42 @@ These results do not represent a completed real LLM evaluation.
 - Verify regression gate pass and failure behavior.
 - Configure the required GitHub status check.
 - Verify deployment occurs only after successful quality checks.
+
+## Evaluation report metadata
+
+Every evaluation report records:
+
+- Golden dataset SHA-256 hash.
+- Approved RAG sources SHA-256 hash.
+- LLM model identifier.
+- Runtime configuration.
+- Git commit SHA.
+- Evaluation timestamp in UTC.
+
+The regression gate rejects incompatible dataset hashes,
+approved source hashes, model identifiers, and runtime
+configurations.
+
+Git commit SHA and evaluation timestamp may differ between
+baseline and candidate reports.
+
+Runtime configuration accepts only approved numeric settings.
+Do not include credentials, API keys, tokens, or passwords.
+
+The evaluator requires these additional CLI arguments:
+
+    --llm-model "$LLM_MODEL"
+    --runtime-config "$RUNTIME_CONFIG"
+
+The CI runner requires these environment variables:
+
+    APPROVED_SOURCES
+    LLM_MODEL
+    RUNTIME_CONFIG
+
+Model identity and runtime settings must match the actual
+running agent. The recorded Git SHA identifies the local
+checkout and must be verified against the evaluated agent
+during integration.
+
+Synthetic test reports are not production baselines.
