@@ -1,29 +1,13 @@
 {
   "title": "Churn AI Assistant - Student 3 Observability",
+  "uid": "churn-ai-student3",
+  "schemaVersion": 39,
   "panels": [
-    {
-      "title": "Golden Signals: Latency (p95)",
-      "type": "timeseries"
-    },
-    {
-      "title": "Golden Signals: Traffic (RPS)",
-      "type": "timeseries"
-    },
-    {
-      "title": "Golden Signals: Errors (5xx %)",
-      "type": "timeseries"
-    },
-    {
-      "title": "Golden Signals: Saturation (CPU/RAM)",
-      "type": "timeseries"
-    },
-    {
-      "title": "LLM Token Usage",
-      "type": "timeseries"
-    },
-    {
-      "title": "Data / Prediction Drift",
-      "type": "timeseries"
-    }
+    {"id": 1, "title": "Golden Signals: Latency (avg s)", "type": "timeseries", "targets": [{"expr": "rate(llm_latency_seconds_sum[5m]) / clamp_min(rate(llm_requests_total[5m]), 1e-9)", "legendFormat": "llm_gateway_avg_latency_s"}]},
+    {"id": 2, "title": "Golden Signals: Traffic (RPS)", "type": "timeseries", "targets": [{"expr": "rate(llm_requests_total[5m])", "legendFormat": "llm_rps"}]},
+    {"id": 3, "title": "Golden Signals: Errors (ratio)", "type": "timeseries", "targets": [{"expr": "rate(llm_errors_total[5m]) / clamp_min(rate(llm_requests_total[5m]), 1e-9)", "legendFormat": "llm_error_ratio"}]},
+    {"id": 4, "title": "Golden Signals: SLO Success Rate (5m)", "type": "timeseries", "targets": [{"expr": "job:http_requests_success_rate:5m", "legendFormat": "success_rate_5m"}]},
+    {"id": 5, "title": "LLM Token Usage (tokens/s)", "type": "timeseries", "targets": [{"expr": "rate(llm_prompt_tokens_total[5m])", "legendFormat": "prompt_tokens_s"}, {"expr": "rate(llm_generation_tokens_total[5m])", "legendFormat": "gen_tokens_s"}]},
+    {"id": 6, "title": "Drift Monitoring (PSI Check)", "type": "timeseries", "targets": [{"expr": "churn_prediction_psi", "legendFormat": "psi_score"}]}
   ]
 }
