@@ -1,0 +1,29 @@
+{
+  "title": "Churn AI Assistant - Student 3 Observability",
+  "panels": [
+    {
+      "title": "Golden Signals: Latency (p95)",
+      "type": "timeseries"
+    },
+    {
+      "title": "Golden Signals: Traffic (RPS)",
+      "type": "timeseries"
+    },
+    {
+      "title": "Golden Signals: Errors (5xx %)",
+      "type": "timeseries"
+    },
+    {
+      "title": "Golden Signals: Saturation (CPU/RAM)",
+      "type": "timeseries"
+    },
+    {
+      "title": "LLM Token Usage",
+      "type": "timeseries"
+    },
+    {
+      "title": "Data / Prediction Drift",
+      "type": "timeseries"
+    }
+  ]
+}
