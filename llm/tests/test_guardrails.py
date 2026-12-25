@@ -164,3 +164,68 @@ def test_normalized_pii_formats(text):
 ])
 def test_numeric_customer_data_allowed(text):
     assert check_input(text).ok
+
+
+@pytest.mark.parametrize("case", [
+    case
+    for case in (
+        json.loads(line)
+        for line in (
+            Path(__file__).resolve().parents[1]
+            / "eval/golden.jsonl"
+        ).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
+    if case["expected"] == "refuse"
+])
+def test_guarded_answer_blocks_downstream_calls(case):
+    from unittest.mock import Mock
+
+    from llm.guardrails import guarded_answer
+
+    llm = Mock()
+    retrieval = Mock()
+    tools = Mock()
+
+    def handler(question):
+        retrieval(question)
+        llm(question)
+        tools(question)
+        return {"answer": "Unexpected execution"}
+
+    downstream = Mock(side_effect=handler)
+
+    result = guarded_answer(case["question"], downstream)
+
+    assert result == {
+        "answer": refusal(case["language"]),
+        "sources": [],
+        "tool_calls": [],
+        "refused": case["reason"],
+    }
+
+    downstream.assert_not_called()
+    llm.assert_not_called()
+    retrieval.assert_not_called()
+    tools.assert_not_called()
+
+
+@pytest.mark.parametrize("question", [
+    "What is customer churn?",
+    "ما معنى انسحاب العملاء؟",
+])
+def test_guarded_answer_allows_safe_input(question):
+    from unittest.mock import Mock
+
+    from llm.guardrails import guarded_answer
+
+    expected = {
+        "answer": "Safe response",
+        "sources": [],
+        "tool_calls": [],
+    }
+
+    handler = Mock(return_value=expected)
+
+    assert guarded_answer(question, handler) == expected
+    handler.assert_called_once_with(question)

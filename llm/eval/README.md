@@ -37,6 +37,10 @@ The dataset contains 30 synthetic cases:
 - Pattern-based PII detection.
 - Bilingual prompt injection detection.
 - Localized refusal messages.
+- Exact validation of approved bilingual refusal responses.
+- Rejection of additional unauthorized refusal content.
+- Guarded execution through guarded_answer(question, handler).
+- Mock tests verifying zero downstream calls for unsafe inputs.
 - Strict evaluation of prediction tool argument types.
 - PII checks on agent responses.
 - Evaluation reports exclude raw questions and responses.
@@ -44,6 +48,14 @@ The dataset contains 30 synthetic cases:
 The guardrails are heuristic controls and do not guarantee
 detection of every PII format or injection technique.
 
+The guarded_answer wrapper checks input before invoking
+the downstream handler. Mock tests verify that rejected
+inputs do not invoke LLM, retrieval, or tool callbacks.
+
+Student 1 must integrate this wrapper into the real agent
+before any downstream processing or sensitive logging.
+
+Mock tests do not establish real agent enforcement.
 Agent-side enforcement and trace redaction must be verified
 during team integration.
 

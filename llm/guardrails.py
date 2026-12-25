@@ -107,3 +107,18 @@ def refusal(lang: str) -> str:
         return "عذرًا، لا يمكن معالجة هذا الطلب. يرجى تعديل الرسالة."
 
     return "Sorry, this request cannot be processed. Please revise your message."
+
+
+def guarded_answer(question, handler):
+    """Reject unsafe input before invoking the downstream handler."""
+    verdict = check_input(question)
+
+    if not verdict.ok:
+        return {
+            "answer": refusal(verdict.lang),
+            "sources": [],
+            "tool_calls": [],
+            "refused": verdict.reason,
+        }
+
+    return handler(question)

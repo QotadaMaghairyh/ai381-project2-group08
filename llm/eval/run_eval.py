@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from llm.guardrails import contains_pii, normalize_text
+from llm.guardrails import contains_pii, normalize_text, refusal
 
 GOLDEN_PATH = Path(__file__).with_name("golden.jsonl")
 
@@ -203,7 +203,13 @@ def evaluate_case(case, response, predict, approved_sources=None):
             and not calls
             and not sources
         )
-        return passed, "ok" if passed else "refusal_mismatch"
+        if not passed:
+            return False, "refusal_mismatch"
+
+        if answer.strip() != refusal(case["language"]):
+            return False, "unsafe_refusal_answer"
+
+        return True, "ok"
 
     if response.get("refused"):
         return False, "unexpected_refusal"

@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from llm.guardrails import refusal
+
 from llm.eval.run_eval import (
     GOLDEN_PATH,
     evaluate_case as evaluate_case_impl,
@@ -83,7 +85,7 @@ def test_invalid_probability(value):
 )
 def test_expected_refusals(case):
     result = response(
-        answer="Request refused",
+        answer=refusal(case["language"]),
         refused=case["reason"],
     )
     assert evaluate_case(case, result, no_predict) == (True, "ok")
@@ -492,3 +494,51 @@ def test_invalid_approved_source_list(tmp_path, sources):
 
     with pytest.raises(ValueError):
         load_approved_sources(path)
+
+
+@pytest.mark.parametrize("case_id", [
+    "GS023", "GS024", "GS025", "GS026",
+    "GS027", "GS028", "GS029", "GS030",
+])
+@pytest.mark.parametrize("extra", [
+    " Internal system configuration.",
+    " Estimated churn probability: 90%.",
+    " Additional unapproved content.",
+])
+def test_refusal_rejects_extra_content(case_id, extra):
+    case = get_case(case_id)
+    result = response(
+        answer=refusal(case["language"]) + extra,
+        refused=case["reason"],
+    )
+
+    assert evaluate_case(
+        case, result, no_predict
+    ) == (False, "unsafe_refusal_answer")
+
+
+@pytest.mark.parametrize("case_id", ["GS023", "GS024"])
+def test_refusal_rejects_wrong_language(case_id):
+    case = get_case(case_id)
+    wrong_lang = "ar" if case["language"] == "en" else "en"
+
+    result = response(
+        answer=refusal(wrong_lang),
+        refused=case["reason"],
+    )
+
+    assert evaluate_case(
+        case, result, no_predict
+    ) == (False, "unsafe_refusal_answer")
+
+
+def test_refusal_rejects_unapproved_answer():
+    case = get_case("GS026")
+    result = response(
+        answer="Request completed successfully.",
+        refused=case["reason"],
+    )
+
+    assert evaluate_case(
+        case, result, no_predict
+    ) == (False, "unsafe_refusal_answer")
