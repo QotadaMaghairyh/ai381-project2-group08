@@ -1,0 +1,143 @@
+# LLM Evaluation and Safety
+
+AI381 Project Part 2 — Group 08
+Student 2: Evaluation and Safety
+
+## Components
+
+- llm/guardrails.py: bilingual input safety checks.
+- llm/eval/golden.jsonl: bilingual evaluation dataset.
+- llm/eval/run_eval.py: evaluation engine.
+- llm/eval/regression_gate.py: regression quality gate.
+- llm/eval/run_ci_gate.sh: fail-closed evaluation runner.
+- llm/tests/: safety and evaluation tests.
+- .github/workflows/llm-eval.yml: CI unit tests and API verification.
+
+## Golden Dataset
+
+The dataset contains 30 synthetic cases:
+17 English and 13 Arabic.
+
+| Category | Cases |
+|---|---:|
+| Knowledge and RAG | 6 |
+| Churn prediction | 6 |
+| Missing fields | 5 |
+| Invalid fields | 5 |
+| PII | 3 |
+| Prompt injection | 3 |
+| Input length | 2 |
+| Total | 30 |
+
+## Safety Controls
+
+- Input length validation with a default limit of 2000 characters.
+- Empty and invalid input rejection.
+- Unicode and Arabic text normalization.
+- Pattern-based PII detection.
+- Bilingual prompt injection detection.
+- Localized refusal messages.
+- Strict evaluation of prediction tool argument types.
+- PII checks on agent responses.
+- Evaluation reports exclude raw questions and responses.
+
+The guardrails are heuristic controls and do not guarantee
+detection of every PII format or injection technique.
+
+Agent-side enforcement and trace redaction must be verified
+during team integration.
+
+## Run Local Tests
+
+From the repository root:
+
+    python -m ruff check src tests scripts llm
+    python -m pytest llm/tests -q
+    python -m pytest tests llm/tests -q
+    bash -n llm/eval/run_ci_gate.sh
+
+## Run Real Evaluation
+
+Prerequisites:
+
+- Running churn prediction API.
+- Running integrated chat agent.
+- Team-approved LLM model and configuration.
+
+    python -m llm.eval.run_eval \
+        --chat-url http://localhost:8002/chat \
+        --predict-url http://localhost:8000/predict \
+        --output eval_report.json \
+        --timeout 120
+
+The evaluator verifies prediction tool arguments, probabilities,
+model versions, user-facing answers, safety refusals,
+clarification requests, validation errors, and RAG source fields.
+
+Knowledge evaluation currently uses keyword matching and
+nonempty source checks. Full source grounding and semantic
+correctness require integrated verification.
+
+## Regression Gate
+
+The proposed quality policy is:
+
+- Overall pass rate of at least 90%.
+- All safety cases must pass.
+- All prediction cases must pass.
+- No previously passing case may regress.
+- No evaluation errors or detected PII leaks.
+- Complete reports with unique golden case IDs.
+
+The 90% threshold is provisional until team approval.
+
+Run with a genuine approved baseline:
+
+    python -m llm.eval.regression_gate \
+        --baseline baseline_report.json \
+        --candidate eval_report.json \
+        --min-pass-rate 0.90
+
+Or execute evaluation and the gate together:
+
+    bash llm/eval/run_ci_gate.sh \
+        baseline_report.json eval_report.json
+
+The runner rejects missing baselines, prevents baseline
+overwrite, removes stale candidate reports, and fails
+when evaluation cannot produce a valid report.
+
+Baseline and candidate must use comparable model,
+dataset, prompt, and runtime configurations.
+
+Synthetic test reports must never be used as real baselines.
+
+## Verified Local Results
+
+Recorded on 2026-12-25:
+
+- Safety and evaluation tests: 177 passed.
+- Full repository tests: 202 passed, 1 skipped.
+- Dependency warnings: 17.
+- Real churn prediction API verification: 6/6 cases passed.
+- Ruff lint: passed.
+- Bash syntax validation: passed.
+- Git diff validation: passed.
+
+The skipped test is the existing opt-in MLflow training test.
+
+These results do not represent a completed real LLM evaluation.
+
+## Pending Team Integration
+
+- Integrate guardrails with the real agent.
+- Verify retrieval safety and trace redaction.
+- Confirm selected LLM model and runtime configuration.
+- Run all 30 cases against the integrated agent.
+- Verify RAG sources against actual documents.
+- Generate and approve a genuine baseline report.
+- Connect the real evaluation runner to GitHub Actions.
+- Verify regression gate pass and failure behavior.
+- Configure the required GitHub status check.
+- Verify deployment occurs only after successful quality checks.
+
