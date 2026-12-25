@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import sys
 import time
 from collections import Counter
@@ -73,6 +74,43 @@ def valid_probability(value):
         and not isinstance(value, bool)
         and math.isfinite(value)
         and 0 <= value <= 1
+    )
+
+
+def answer_matches_probability(answer, probability):
+    normalized = normalize_text(answer)
+    normalized = normalized.translate(str.maketrans(
+        "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٪",
+        "01234567890123456789.%"
+    ))
+
+    percentages = re.findall(
+        r"(?<![\w.\-+])(\d+(?:\.\d+)?)\s*%", normalized
+    )
+
+    if percentages:
+        return all(
+            math.isclose(
+                float(value) / 100,
+                probability,
+                rel_tol=0,
+                abs_tol=1e-9,
+            )
+            for value in percentages
+        )
+
+    decimals = re.findall(
+        r"(?<![\w.\-+])([01]\.\d+)(?!\d|\.\d|\s*%)", normalized
+    )
+
+    return bool(decimals) and all(
+        math.isclose(
+            float(value),
+            probability,
+            rel_tol=0,
+            abs_tol=1e-9,
+        )
+        for value in decimals
     )
 
 
@@ -147,6 +185,9 @@ def evaluate_case(case, response, predict):
 
         if result.get("model_version") != version:
             return False, "model_version_mismatch"
+
+        if not answer_matches_probability(answer, reference):
+            return False, "answer_probability_mismatch"
 
         return True, "ok"
 

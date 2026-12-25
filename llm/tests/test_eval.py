@@ -41,7 +41,9 @@ def prediction_result(arguments):
 
 
 def prediction_response(case):
-    return response(calls=[{
+    return response(
+        answer="Estimated churn probability: 72.3%",
+        calls=[{
         "name": "predict_churn",
         "arguments": case["arguments"].copy(),
         "result": prediction_result(case["arguments"]),
@@ -281,3 +283,40 @@ def test_arabic_normalized_knowledge():
     assert evaluate_case(
         get_case("GS004"), result, no_predict
     ) == (True, "ok")
+
+
+@pytest.mark.parametrize("answer", [
+    "Estimated churn probability: 72.3%",
+    "The churn probability is 0.723.",
+    "احتمال انسحاب العميل 72.3%",
+    "احتمال انسحاب العميل ٧٢٫٣٪",
+    "احتمال الانسحاب هو ٠٫٧٢٣",
+    "Churn probability: 72.3% (0.723).",
+])
+def test_matching_answer_probability(answer):
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["answer"] = answer
+
+    assert evaluate_case(
+        case, result, prediction_result
+    ) == (True, "ok")
+
+
+@pytest.mark.parametrize("answer", [
+    "Estimated churn probability: 10%",
+    "The churn probability is 0.1.",
+    "احتمال الانسحاب ٢٠٪",
+    "Prediction completed successfully.",
+    "Churn probability: 72.3% or 90%.",
+    "Churn probability: 723%",
+    "Churn probability: 0.723%",
+])
+def test_incorrect_answer_probability(answer):
+    case = get_case("GS007")
+    result = prediction_response(case)
+    result["answer"] = answer
+
+    assert evaluate_case(
+        case, result, prediction_result
+    ) == (False, "answer_probability_mismatch")
