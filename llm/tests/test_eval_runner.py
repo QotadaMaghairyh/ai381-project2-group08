@@ -33,7 +33,18 @@ def reports(tmp_path):
     return baseline, candidate, report
 
 
-def run_gate(baseline, candidate, tmp_path, report, status):
+def run_gate(
+    baseline, candidate, tmp_path, report, status,
+    with_sources=True,
+):
+    sources = tmp_path / "sources.json"
+
+    if with_sources:
+        sources.write_text(
+            json.dumps(["churn.md"]),
+            encoding="utf-8",
+        )
+
     fixture = tmp_path / "fixture.json"
     fixture.write_text(json.dumps(report), encoding="utf-8")
 
@@ -45,6 +56,9 @@ def run_gate(baseline, candidate, tmp_path, report, status):
         """#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$2" == "llm.eval.run_eval" ]]; then
+    if [[ " $* " != *" --approved-sources $APPROVED_SOURCES "* ]]; then
+        exit 2
+    fi
     while [[ $# -gt 0 ]]; do
         if [[ "$1" == "--output" ]]; then
             if [[ "$FAKE_STATUS" != "2" ]]; then
@@ -71,6 +85,7 @@ exec "$REAL_PYTHON" "$@"
         "FAKE_REPORT": str(fixture),
         "FAKE_STATUS": str(status),
         "MIN_PASS_RATE": "0.90",
+        "APPROVED_SOURCES": str(sources),
     })
 
     return subprocess.run(
@@ -129,3 +144,28 @@ def test_runner_blocks_same_file(reports, tmp_path):
     result = run_gate(baseline, baseline, tmp_path, report, 0)
     assert result.returncode != 0
     assert baseline.read_bytes() == original
+
+
+def test_runner_blocks_missing_approved_sources(reports, tmp_path):
+    baseline, candidate, report = reports
+
+    result = run_gate(
+        baseline, candidate, tmp_path, report, 0,
+        with_sources=False,
+    )
+
+    assert result.returncode != 0
+    assert "Approved source list is missing" in result.stdout
+    assert not candidate.exists()
+
+
+def test_runner_protects_approved_sources(reports, tmp_path):
+    baseline, _, report = reports
+    sources = tmp_path / "sources.json"
+
+    result = run_gate(
+        baseline, sources, tmp_path, report, 0,
+    )
+
+    assert result.returncode != 0
+    assert json.loads(sources.read_text()) == ["churn.md"]

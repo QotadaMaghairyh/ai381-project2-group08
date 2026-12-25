@@ -6,7 +6,8 @@ import pytest
 
 from llm.eval.run_eval import (
     GOLDEN_PATH,
-    evaluate_case,
+    evaluate_case as evaluate_case_impl,
+    load_approved_sources,
     load_cases,
     run_evaluation,
     summarize,
@@ -14,6 +15,14 @@ from llm.eval.run_eval import (
 )
 
 CASES = load_cases(GOLDEN_PATH)
+
+TEST_SOURCES = frozenset({"churn.md", "features.md"})
+
+
+def evaluate_case(case, result, predict, approved_sources=TEST_SOURCES):
+    return evaluate_case_impl(
+        case, result, predict, approved_sources
+    )
 
 
 def get_case(case_id):
@@ -407,3 +416,79 @@ def test_strict_arguments_reject_missing_field():
         {},
         {"tenure_months": 12},
     )
+
+
+@pytest.mark.parametrize("sources", [
+    ["fake.md"],
+    ["churn.md", "fake.md"],
+    ["../churn.md"],
+    ["CHURN.md"],
+    ["https://example.com/churn.md"],
+    ["churn.md "],
+    [123],
+    [{"name": "churn.md"}],
+])
+def test_unapproved_rag_sources(sources):
+    result = response(
+        "Customers leave a service.",
+        sources=sources,
+    )
+
+    assert evaluate_case(
+        get_case("GS001"), result, no_predict
+    ) == (False, "unapproved_source")
+
+
+def test_multiple_approved_sources():
+    result = response(
+        "Customers leave a service.",
+        sources=["churn.md", "features.md"],
+    )
+
+    assert evaluate_case(
+        get_case("GS001"), result, no_predict
+    ) == (True, "ok")
+
+
+@pytest.mark.parametrize("approved_sources", [None, frozenset()])
+def test_missing_approved_source_list(approved_sources):
+    result = response(
+        "Customers leave a service.",
+        sources=["churn.md"],
+    )
+
+    assert evaluate_case(
+        get_case("GS001"),
+        result,
+        no_predict,
+        approved_sources,
+    ) == (False, "approved_sources_missing")
+
+
+def test_load_approved_sources(tmp_path):
+    path = tmp_path / "sources.json"
+    path.write_text(
+        json.dumps(["churn.md", "features.md"]),
+        encoding="utf-8",
+    )
+
+    assert load_approved_sources(path) == TEST_SOURCES
+
+
+@pytest.mark.parametrize("sources", [
+    [],
+    {},
+    ["churn.md", "churn.md"],
+    ["../churn.md"],
+    ["churn.md "],
+    [123],
+    [""],
+    ["."],
+    [".."],
+])
+def test_invalid_approved_source_list(tmp_path, sources):
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps(sources), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_approved_sources(path)

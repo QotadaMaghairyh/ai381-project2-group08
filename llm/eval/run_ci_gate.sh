@@ -18,6 +18,18 @@ if [[ "$(realpath -m "$BASELINE")" == "$(realpath -m "$OUTPUT")" ]]; then
     exit 1
 fi
 
+APPROVED_SOURCES="${APPROVED_SOURCES:-}"
+
+if [[ ! -s "$APPROVED_SOURCES" ]]; then
+    echo "ERROR: Approved source list is missing."
+    exit 1
+fi
+
+if [[ "$(realpath -m "$APPROVED_SOURCES")" == "$(realpath -m "$OUTPUT")" ]]; then
+    echo "ERROR: Output must not overwrite approved sources."
+    exit 1
+fi
+
 rm -f -- "$OUTPUT"
 
 eval_status=0
@@ -26,6 +38,7 @@ python -m llm.eval.run_eval \
     --chat-url "$CHAT_URL" \
     --predict-url "$PREDICT_URL" \
     --output "$OUTPUT" \
+    --approved-sources "$APPROVED_SOURCES" \
     --timeout 120 || eval_status=$?
 
 echo "Evaluation exit status: $eval_status"

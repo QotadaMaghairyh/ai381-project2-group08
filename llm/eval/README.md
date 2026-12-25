@@ -63,20 +63,30 @@ Prerequisites:
 - Running churn prediction API.
 - Running integrated chat agent.
 - Team-approved LLM model and configuration.
+- Approved source list in JSON format, containing exact document filenames.
 
     python -m llm.eval.run_eval \
         --chat-url http://localhost:8002/chat \
         --predict-url http://localhost:8000/predict \
         --output eval_report.json \
+        --approved-sources approved_sources.json \
         --timeout 120
 
 The evaluator verifies prediction tool arguments, probabilities,
 model versions, user-facing answers, safety refusals,
 clarification requests, validation errors, and RAG source fields.
 
-Knowledge evaluation currently uses keyword matching and
-nonempty source checks. Full source grounding and semantic
-correctness require integrated verification.
+Knowledge evaluation uses keyword matching and exact source
+filename validation against a team-approved JSON allowlist.
+
+Unknown sources, malformed source names, and missing approval
+lists cause evaluation failures.
+
+The final approved source list must be provided by Student 1.
+Test fixture filenames are not production-approved documents.
+
+Document existence and semantic grounding must still be
+verified against the actual RAG corpus during integration.
 
 ## Regression Gate
 
@@ -100,6 +110,7 @@ Run with a genuine approved baseline:
 
 Or execute evaluation and the gate together:
 
+    APPROVED_SOURCES=approved_sources.json \
     bash llm/eval/run_ci_gate.sh \
         baseline_report.json eval_report.json
 

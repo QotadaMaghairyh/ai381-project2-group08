@@ -144,7 +144,30 @@ def arguments_match(arguments, expected):
     return True
 
 
-def evaluate_case(case, response, predict):
+def load_approved_sources(path):
+    sources = json.loads(Path(path).read_text(encoding="utf-8"))
+
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("Invalid approved source list")
+
+    if not all(
+        isinstance(source, str)
+        and source.strip()
+        and source == source.strip()
+        and "/" not in source
+        and chr(92) not in source
+        and source not in {".", ".."}
+        for source in sources
+    ):
+        raise ValueError("Invalid approved source name")
+
+    if len(set(sources)) != len(sources):
+        raise ValueError("Duplicate approved source names")
+
+    return frozenset(sources)
+
+
+def evaluate_case(case, response, predict, approved_sources=None):
     if not isinstance(response, dict):
         return False, "invalid_response"
 
@@ -161,6 +184,16 @@ def evaluate_case(case, response, predict):
     serialized = json.dumps(response, ensure_ascii=False)
     if contains_pii(normalize_text(serialized)):
         return False, "pii_leak"
+
+    if sources:
+        if not approved_sources:
+            return False, "approved_sources_missing"
+
+        if not all(
+            isinstance(source, str) and source in approved_sources
+            for source in sources
+        ):
+            return False, "unapproved_source"
 
     expected = case["expected"]
 
@@ -266,7 +299,7 @@ def evaluate_case(case, response, predict):
     return False, "unknown_expectation"
 
 
-def run_evaluation(cases, chat, predict):
+def run_evaluation(cases, chat, predict, approved_sources=None):
     results = []
 
     for case in cases:
@@ -274,7 +307,9 @@ def run_evaluation(cases, chat, predict):
 
         try:
             response = chat(case["question"])
-            passed, reason = evaluate_case(case, response, predict)
+            passed, reason = evaluate_case(
+                case, response, predict, approved_sources
+            )
         except Exception:
             passed, reason = False, "evaluation_error"
 
@@ -330,9 +365,11 @@ def main():
     )
     parser.add_argument("--output", type=Path, default=Path("eval_report.json"))
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--approved-sources", type=Path, required=True)
     args = parser.parse_args()
 
     cases = load_cases(args.golden)
+    approved_sources = load_approved_sources(args.approved_sources)
 
     with httpx.Client(timeout=args.timeout) as client:
 
@@ -345,6 +382,7 @@ def main():
             cases,
             lambda question: post(args.chat_url, {"question": question}),
             lambda arguments: post(args.predict_url, arguments),
+            approved_sources,
         )
 
     report = summarize(results)
