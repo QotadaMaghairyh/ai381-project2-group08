@@ -83,7 +83,8 @@ async def chat_completions(req: ChatCompletionRequest) -> dict[str, Any]:
             METRICS["llm_errors_total"] += 1.0
             rec["status"] = "error"
             raise HTTPException(status_code=502, detail=f"upstream error: {type(exc).__name__}") from exc
-    record_mlflow_span(rec)
+        finally:
+            record_mlflow_span(rec)
 
     elapsed = time.perf_counter() - start
     prompt_tokens = float(data.get("prompt_eval_count") or 0)

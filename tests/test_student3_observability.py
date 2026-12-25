@@ -176,5 +176,146 @@ class TestStudent3Observability(unittest.TestCase):
             self.assertIn("llm_requests_total", metrics_text.content)
 
 
+
+    def test_chat_completions_fault_injection_and_recovery(self) -> None:
+        import asyncio
+        import importlib
+        import sys
+        import types
+        from unittest.mock import patch
+
+        class _FakeHTTPStatusError(Exception):
+            pass
+
+        class _FakeResp:
+            def __init__(self, payload: dict[str, object], status_code: int = 200) -> None:
+                self._payload = payload
+                self.status_code = status_code
+
+            def raise_for_status(self) -> None:
+                if self.status_code >= 400:
+                    raise _FakeHTTPStatusError(f"HTTP {self.status_code}")
+
+            def json(self) -> dict[str, object]:
+                return self._payload
+
+        class _ScriptedClient:
+            mode = "ok"
+
+            def __init__(self, timeout: float = 10.0) -> None:
+                self.timeout = timeout
+
+            async def __aenter__(self) -> "_ScriptedClient":
+                return self
+
+            async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+                return None
+
+            async def post(self, *args: object, **kwargs: object) -> _FakeResp:
+                if _ScriptedClient.mode == "fail":
+                    raise _FakeHTTPStatusError("upstream down")
+                return _FakeResp(
+                    {
+                        "message": {"content": "ok"},
+                        "prompt_eval_count": 12,
+                        "eval_count": 8,
+                    }
+                )
+
+        class _FakeHTTPException(Exception):
+            def __init__(self, status_code: int, detail: str = "") -> None:
+                super().__init__(detail)
+                self.status_code = status_code
+                self.detail = detail
+
+        class _FakeFastAPI:
+            def __init__(self, title: str = "", **kwargs: object) -> None:
+                self.routes: dict[tuple[str, str], object] = {}
+
+            def get(self, path: str):
+                def _dec(fn):
+                    self.routes[("GET", path)] = fn
+                    return fn
+                return _dec
+
+            def post(self, path: str):
+                def _dec(fn):
+                    self.routes[("POST", path)] = fn
+                    return fn
+                return _dec
+
+        class _FakeResponse:
+            def __init__(self, content: str = "", media_type: str = "") -> None:
+                self.content = content
+                self.media_type = media_type
+
+        class _FakeField:
+            def __init__(self, default: object = None, **kwargs: object) -> None:
+                self.default = default
+
+        class _FakeBaseModel:
+            def __init__(self, **kwargs: object) -> None:
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+
+        recorded_spans: list[dict[str, object]] = []
+
+        fake_fastapi = types.SimpleNamespace(
+            FastAPI=_FakeFastAPI,
+            HTTPException=_FakeHTTPException,
+            Response=_FakeResponse,
+        )
+        fake_httpx = types.SimpleNamespace(
+            AsyncClient=_ScriptedClient,
+            HTTPError=_FakeHTTPStatusError,
+            HTTPStatusError=_FakeHTTPStatusError,
+        )
+        fake_pydantic = types.SimpleNamespace(
+            BaseModel=_FakeBaseModel,
+            Field=lambda default=None, **kw: default,
+        )
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "fastapi": fake_fastapi,
+                    "httpx": fake_httpx,
+                    "pydantic": fake_pydantic,
+                },
+            ),
+            patch.dict(os.environ, {"LLM_UPSTREAM": "http://127.0.0.1:59999"}),
+        ):
+            import llm.gateway as gw
+            importlib.reload(gw)
+            gw.httpx.AsyncClient = _ScriptedClient
+            gw.httpx.HTTPError = _FakeHTTPStatusError
+            gw.HTTPException = _FakeHTTPException
+
+            with patch.object(gw, "record_mlflow_span", side_effect=lambda r: recorded_spans.append(dict(r))):
+                req = gw.ChatRequest(messages=[{"role": "user", "content": "hi"}])
+
+                # 1. Success
+                _ScriptedClient.mode = "ok"
+                out = asyncio.run(gw.chat_completions(req))
+                self.assertEqual(out["message"]["content"], "ok")
+                self.assertEqual(recorded_spans[-1]["status"], "ok")
+
+                # 2. Upstream failure + error counter + error span
+                _ScriptedClient.mode = "fail"
+                before_errors = gw.METRICS["llm_errors_total"]
+                with self.assertRaises(_FakeHTTPException) as ctx:
+                    asyncio.run(gw.chat_completions(req))
+                self.assertEqual(ctx.exception.status_code, 502)
+                self.assertEqual(gw.METRICS["llm_errors_total"], before_errors + 1.0)
+                self.assertEqual(recorded_spans[-1]["status"], "error")
+
+                # 3. Recovery
+                _ScriptedClient.mode = "ok"
+                recovered = asyncio.run(gw.chat_completions(req))
+                self.assertEqual(recovered["message"]["content"], "ok")
+                self.assertEqual(recorded_spans[-1]["status"], "ok")
+
+
 if __name__ == "__main__":
     unittest.main()

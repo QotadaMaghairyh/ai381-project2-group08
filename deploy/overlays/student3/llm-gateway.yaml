@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: llm-gateway
-          image: ghcr.io/qotadamaghairyh/ai381-llm-gateway:latest
+          image: ghcr.io/qotadamaghairyh/ai381-llm-gateway:sha-4128edb
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
