@@ -140,4 +140,3 @@ These results do not represent a completed real LLM evaluation.
 - Verify regression gate pass and failure behavior.
 - Configure the required GitHub status check.
 - Verify deployment occurs only after successful quality checks.
-
