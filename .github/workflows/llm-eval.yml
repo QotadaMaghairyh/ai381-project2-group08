@@ -1,0 +1,109 @@
+name: LLM Evaluation
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluation-tests:
+    name: LLM Evaluation Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt "SQLAlchemy==2.0.59"
+
+      - name: Lint evaluation and safety code
+        run: python -m ruff check llm
+
+      - name: Run evaluation and safety unit tests
+        run: |
+          python -m pytest -q \
+            llm/tests/test_guardrails.py \
+            llm/tests/test_eval.py \
+            llm/tests/test_eval_gate.py \
+            llm/tests/test_eval_runner.py llm/tests/test_eval_metadata.py
+
+      - name: Start real churn prediction API
+        run: |
+          python -m uvicorn src.app.main:app \
+            --host 127.0.0.1 \
+            --port 8000 \
+            > "$RUNNER_TEMP/churn-api.log" 2>&1 &
+
+          echo $! > "$RUNNER_TEMP/churn-api.pid"
+
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent \
+              http://127.0.0.1:8000/health > /dev/null; then
+              echo "Churn API is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Churn API failed to start"
+          exit 1
+
+      - name: Verify real prediction API
+        run: |
+          python - <<'PY'
+          import httpx
+
+          from llm.eval.run_eval import (
+              GOLDEN_PATH,
+              load_cases,
+              valid_probability,
+          )
+
+          cases = load_cases(GOLDEN_PATH)
+          predictions = [
+              c for c in cases if c["expected"] == "predict"
+          ]
+
+          assert len(predictions) == 6
+
+          with httpx.Client(timeout=30) as client:
+              for case in predictions:
+                  result = client.post(
+                      "http://127.0.0.1:8000/predict",
+                      json=case["arguments"],
+                  )
+                  result.raise_for_status()
+                  data = result.json()
+
+                  assert valid_probability(
+                      data["churn_probability"]
+                  )
+                  assert isinstance(data["model_version"], str)
+                  assert data["model_version"]
+
+                  print(f"{case['id']}: API verification passed")
+
+          print("Real prediction API: 6/6 passed")
+          PY
+
+      - name: Stop prediction API
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/churn-api.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/churn-api.pid")" || true
+          fi
