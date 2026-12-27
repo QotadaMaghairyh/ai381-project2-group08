@@ -1,0 +1,3 @@
+Customer churn means customers leave a service, for example when they cancel a subscription or stop using the service. In this project, churn is the outcome the model estimates.
+
+Customer tenure is the length of time a customer has been subscribed to the service. The field tenure_months measures this duration in months. A customer who has subscribed for a year has 12 months of tenure. The contract term describes the agreement and can differ from the time already spent with the service.

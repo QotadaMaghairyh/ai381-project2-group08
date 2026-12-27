@@ -1,0 +1,3 @@
+The churn probability (churn_probability) is the model's estimate of how likely a customer is to leave. It ranges from 0 to 1 and is rounded to three decimal places. Multiply by 100 to express it as a percentage. A higher score means a higher estimated likelihood of churn. The estimate cannot guarantee an outcome, explain its cause or say when the customer will leave.
+
+The prediction API returns two output fields, churn_probability and model_version. The model version (model_version) is a text identifier from the loaded model's metadata. GET /health shows the version and other model metadata. Check the version when comparing predictions made with the same inputs.

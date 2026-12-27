@@ -1,0 +1,5 @@
+The churn model requires five inputs for a prediction. These required fields are tenure in months (tenure_months), monthly charges (monthly_charges), contract type (contract), internet service (internet_service) and support call count (support_calls). Send all five values for one customer in a JSON object to POST /predict.
+
+Numeric limits apply to three inputs. Tenure (tenure_months) must be a whole number from 0 to 120 months inclusive. Monthly charges (monthly_charges) can include decimals and must be greater than 0 and at most 1000. The number of support calls (support_calls) must be a whole number with a minimum of 0 and a maximum of 50.
+
+Allowed contract values are month-to-month, one-year and two-year. For internet_service, the accepted internet service types are dsl, fiber and none. Use none for a customer without internet service. Omitting the field is invalid. The prediction API returns HTTP 422 for missing fields or invalid values.
