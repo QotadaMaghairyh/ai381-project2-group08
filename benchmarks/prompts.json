@@ -1,0 +1,7 @@
+[
+  {"id": "p1", "category": "short_qa", "prompt": "Explain what a Docker container is in two short sentences."},
+  {"id": "p2", "category": "json_extract", "prompt": "Return ONLY valid JSON with keys \"service\" and \"tier\" for: Ollama local LLM on RTX 3050."},
+  {"id": "p3", "category": "reasoning", "prompt": "If 3 requests take 1.2s total on a warm model, what is the average latency per request in ms? Show the number only."},
+  {"id": "p4", "category": "code", "prompt": "Write a 3-line Python function that computes tokens_per_second given eval_count and eval_duration_ns."},
+  {"id": "p5", "category": "finops", "prompt": "Give one concise bullet point on how keep_alive affects GPU VRAM and cold starts."}
+]
