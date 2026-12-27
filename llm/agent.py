@@ -1,0 +1,404 @@
+"""Prediction components only. Chat routing and LLM integration are separate work."""
+
+import json
+import os
+import re
+import unicodedata
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from llm.guardrails import check_input, detect_language, guarded_answer, normalize_text
+
+
+class CustomerArguments(BaseModel):
+    """Strict wire contract shared by all sources of candidate arguments."""
+
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+        frozen=True,
+        allow_inf_nan=False,
+        revalidate_instances="always",
+        hide_input_in_errors=True,
+    )
+    tenure_months: int = Field(ge=0, le=120)
+    monthly_charges: int | float = Field(gt=0, le=1000)
+    contract: Literal["month-to-month", "one-year", "two-year"]
+    internet_service: Literal["dsl", "fiber", "none"]
+    support_calls: int = Field(ge=0, le=50)
+
+
+class PredictionResult(BaseModel):
+    """Only these two upstream fields may leave the tool."""
+
+    model_config = ConfigDict(
+        strict=True, frozen=True, allow_inf_nan=False, hide_input_in_errors=True
+    )
+    churn_probability: int | float = Field(ge=0, le=1)
+    model_version: str
+
+    @field_validator("model_version")
+    @classmethod
+    def safe_version(cls, version: str) -> str:
+        if not check_input(version).ok or not version.isprintable():
+            raise ValueError("Invalid version")
+        return version
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    fields: dict[str, object]
+    ambiguous: bool = False
+    malformed: bool = False
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    arguments: CustomerArguments | None = None
+    missing: tuple[str, ...] = ()
+    invalid: tuple[str, ...] = ()
+    ambiguous: bool = False
+
+
+def validate_customer_fields(
+    extracted: ExtractionResult, *, proposal: dict[str, object] | None = None
+) -> ValidationResult:
+    """Validate evidence first. An optional proposal can never fill or override it."""
+    if extracted.ambiguous:
+        return ValidationResult(ambiguous=True)
+    if extracted.malformed:
+        return ValidationResult(invalid=("payload",))
+    try:
+        arguments = CustomerArguments.model_validate(extracted.fields)
+        if (
+            proposal is not None
+            and CustomerArguments.model_validate(proposal) != arguments
+        ):
+            return ValidationResult(ambiguous=True)
+        return ValidationResult(arguments=arguments)
+    except ValidationError as exc:
+        missing, invalid = [], []
+        for error in exc.errors(include_input=False, include_url=False):
+            name = error["loc"][0] if error["loc"] else "payload"
+            if name not in CustomerArguments.model_fields:
+                name = "payload"
+            target = missing if error["type"] == "missing" else invalid
+            if name not in target:
+                target.append(name)
+        return ValidationResult(missing=tuple(missing), invalid=tuple(invalid))
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return obj
+
+
+def _reject_constant(_: str):
+    raise ValueError("Non-standard JSON number")
+
+
+def _parse_object(text: str) -> dict:
+    obj = json.loads(
+        text, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+    )
+    if not isinstance(obj, dict):
+        raise ValueError("Expected one JSON object")
+    return obj
+
+
+def _normalize(text: str) -> str:
+    text = normalize_text(text).casefold().replace("٫", ".").replace("−", "-")
+    text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+    return re.sub(r"\bو(?=[0-9])", "و ", text)
+
+
+# Restrict activation to direct requests. A mention, a pasted object or a
+# question about required inputs does not by itself authorize an HTTP call.
+_REQUEST = re.compile(
+    r"^(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:predict|estimate|calculate|compute)\s+(?:the |my |this customer's )?"
+    r"(?:customer )?(?:churn|probability of churn|risk of churn)\b"
+    r"|^(?:من فضلك )?(?:احسب|قدر|توقع)\s+(?:لي )?(?:احتمال )?(?:ال)?(?:انسحاب|تسرب|مغادرة)\b"
+)
+_MULTIPLE = re.compile(
+    r"\b(?:customers|subscribers|another customer|second customer|customer [ab12]|"
+    r"عملاء|العملاء|ل?عميلين|ل?عميلان|عميل اخر|العميل الثاني|وعميل)\b"
+)
+_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.|//\S)")
+
+# Match a number only next to field evidence. Keep its sign and decimal
+# marker so a fractional count or negative charge cannot turn into an integer.
+_NUMBER = r"(?<![\w.+-])([+-]?(?:\d+(?:[.,]\d+)?|\.\d+|nan|infinity|inf|true|false))(?!\w|\.\d|,\d)"
+_LINK = r"\s*(?:(?:is|of|هو|هي)\s+|[:=]\s*)?"
+_MONTHS = r"(?:months?|اشهر|شهور|شهرا?)"
+_SUPPORT = r"(?:support[ _]calls?|(?:اتصالات|مكالمات) (?:ال)?دعم)"
+_NUMERIC = {
+    "tenure_months": (
+        r"(?:tenure(?:[ _]months)?|(?:مدة )?اشتراكه?|مشترك منذ)" + _LINK + _NUMBER,
+        _NUMBER + r"\s+" + _MONTHS,
+    ),
+    "monthly_charges": (
+        r"(?:monthly[ _](?:charges?|fees?|cost)|رسومه?(?: (?:ال)?شهرية)?|الرسوم الشهرية|التكلفة الشهرية)"
+        + _LINK
+        + r"\$?"
+        + _NUMBER,
+        r"(?:paying|pays?|يدفع)\s+\$?"
+        + _NUMBER
+        + r"\s+(?:monthly|per month|a month|شهريا)",
+        _NUMBER + r"\s+(?:monthly (?:charges?|fees?)|رسوم شهرية)",
+    ),
+    "support_calls": (
+        _SUPPORT + _LINK + _NUMBER,
+        _NUMBER + r"\s+" + _SUPPORT,
+        r"(?:called support|اتصل بالدعم)\s+" + _NUMBER,
+    ),
+}
+_CATEGORIES = {
+    "contract": {
+        "month-to-month": r"month[- ]to[- ]month|monthly contract|(?:عقده? |العقد )شهري",
+        "one-year": r"(?:one|1)[- ]year|annual contract|(?:عقده? |العقد )(?:سنوي|(?:لسنة|لمدة سنة)(?: واحدة)?)",
+        "two-year": r"(?:two|2)[- ]year|(?:عقده? |العقد )(?:لسنتين|لمدة سنتين|سنتين)",
+    },
+    "internet_service": {
+        "dsl": r"dsl",
+        "fiber": r"fiber|fibre|الياف(?: بصرية)?|فايبر",
+        "none": r"none internet|(?:internet(?:[ _]service)?|الانترنت)"
+        + _LINK
+        + r"none|no internet|without internet|بدون (?:خدمة )?(?:ال)?انترنت|لا يوجد انترنت",
+    },
+}
+
+
+def _number(token: str) -> int | float | None:
+    # A comma followed by three digits could also be a thousands separator.
+    if token.isalpha() or re.search(r",\d{3}$", token):
+        return None
+    return float(token.replace(",", ".")) if re.search(r"[.,]", token) else int(token)
+
+
+def _extract_prose(text: str) -> ExtractionResult:
+    fields = {}
+    ambiguous = False
+    owners: list[str | None] = [None] * len(text)
+
+    def record(field: str, value: object, span: tuple[int, int]) -> None:
+        nonlocal ambiguous
+        start, end = span
+        # A single occurrence cannot supply two fields, even if both ranges
+        # admit it (for example "monthly charges 13 months tenure").
+        if any(owner and owner != field for owner in owners[start:end]):
+            ambiguous = True
+        if field in fields and (
+            type(value) is not type(fields[field]) or fields[field] != value
+        ):
+            ambiguous = True
+        fields[field] = value
+        owners[start:end] = [field] * (end - start)
+
+    for field, patterns in _NUMERIC.items():
+        for pattern in patterns:
+            for match in re.finditer(r"(?<![a-z_])" + pattern + r"\b", text):
+                number = _number(match[1])
+                if field == "tenure_months" and re.match(
+                    r"\s*(?:years?|days?|weeks?|سنوات|سنة|عام|يوم|ايام)\b",
+                    text[match.end(1) :],
+                ):
+                    number = None
+                if field == "monthly_charges" and re.match(
+                    r"\s*(?:per (?:year|week|day)|annually|yearly|سنويا|اسبوعيا)\b",
+                    text[match.end(1) :],
+                ):
+                    number = None
+                record(field, number, match.span())
+    for match in re.finditer(r"اتصل بالدعم (مرة واحدة|مرتين)\b", text):
+        record("support_calls", 2 if match[1] == "مرتين" else 1, match.span())
+    for field, aliases in _CATEGORIES.items():
+        for value, pattern in aliases.items():
+            for match in re.finditer(rf"(?<![a-z0-9_-])(?:{pattern})\b", text):
+                record(field, value, match.span())
+
+    remainder = "".join(" " if owner else char for char, owner in zip(text, owners))
+    # Numeric labels and values have already been consumed. Only known
+    # category labels may remain in key=value input.
+    for key in re.findall(r"(\w+)\s*=", remainder):
+        if key not in {
+            "contract",
+            "internet",
+            "internet_service",
+            "service",
+            "العقد",
+            "الانترنت",
+        }:
+            return ExtractionResult({}, malformed=True)
+    # An explicit but unrecognized category is invalid, not missing.
+    for field, label, unsupported in (
+        ("contract", r"contract|عقده?|العقد", r"weekly|quarterly|daily|اسبوعي|يومي"),
+        (
+            "internet_service",
+            r"internet(?:[ _]service)?|الانترنت",
+            r"satellite|cable|wireless|فضائي",
+        ),
+    ):
+        labels = re.findall(rf"(?:{label})\b", remainder)
+        if len(labels) > 1 or re.search(rf"\b(?:{unsupported})\b", remainder):
+            ambiguous |= field in fields
+            fields[field] = None
+        elif field not in fields and labels:
+            fields[field] = None
+    if re.search(
+        r"\d|[%٪±+–—-]|\b(?:or|either|not|except|between|about|او|ليس|بين|تقريبا)\b",
+        remainder,
+    ):
+        ambiguous = True
+    return ExtractionResult(fields, ambiguous=ambiguous)
+
+
+def extract_customer_fields(question: str) -> ExtractionResult:
+    """Collect single-customer evidence without making or authorizing requests."""
+    text = _normalize(question)
+    if _URL.search(text):
+        return ExtractionResult({}, malformed=True)
+    if _MULTIPLE.search(text):
+        return ExtractionResult({}, ambiguous=True)
+    if any(c in question for c in "{}[]"):
+        prefix, _, body = question.partition("{")
+        if not body or "[" in prefix or "]" in prefix:
+            return ExtractionResult({}, malformed=True)
+        before = _extract_prose(_normalize(prefix))
+        if before.fields or before.ambiguous or before.malformed:
+            return ExtractionResult({}, ambiguous=True)
+        try:
+            return ExtractionResult(_parse_object("{" + body))
+        except (ValueError, RecursionError):
+            return ExtractionResult({}, malformed=True)
+    return _extract_prose(text)
+
+
+class PredictionError(RuntimeError):
+    """A stable error code suitable for mapping to a sanitized HTTP error."""
+
+
+def _prediction_url() -> str:
+    base = os.getenv("CHURN_API_URL", "http://localhost:8000")
+    try:
+        url = urlsplit(base)
+        if (
+            url.scheme in {"http", "https"}
+            and url.hostname
+            and url.port != 0
+            and url.username is None
+            and url.path in {"", "/"}
+            and not url.query
+            and not url.fragment
+            and not re.search(r"[\\\s?#]", base)
+        ):
+            return base.rstrip("/") + "/predict"
+    except ValueError:
+        pass
+    raise PredictionError("invalid_churn_api_url")
+
+
+def predict_churn(
+    arguments: CustomerArguments, *, client: httpx.Client | None = None
+) -> PredictionResult:
+    """Perform exactly one POST to the configured Part 1 service, with no redirects."""
+    if type(arguments) is not CustomerArguments:
+        raise TypeError("Validated customer arguments required")
+    payload = CustomerArguments.model_validate(arguments).model_dump()
+    url = _prediction_url()
+    try:
+        post = client.post if client is not None else httpx.post
+        response = post(url, json=payload, timeout=5.0, follow_redirects=False)
+        if response.status_code != 200:
+            raise PredictionError(
+                "prediction_contract_error"
+                if response.status_code == 422
+                else "upstream_http_error"
+            )
+        return PredictionResult.model_validate(
+            _parse_object(response.content.decode("utf-8"))
+        )
+    except httpx.TimeoutException:
+        raise PredictionError("upstream_timeout") from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise PredictionError("upstream_unavailable") from None
+    except (ValueError, RecursionError):
+        raise PredictionError("invalid_upstream_response") from None
+
+
+_LABELS = {
+    "tenure_months": ("tenure in months", "مدة الاشتراك بالأشهر"),
+    "monthly_charges": ("monthly charges", "الرسوم الشهرية"),
+    "contract": ("contract type", "نوع العقد"),
+    "internet_service": ("internet service", "خدمة الإنترنت"),
+    "support_calls": ("number of support calls", "عدد اتصالات الدعم"),
+    "payload": ("customer data", "بيانات العميل"),
+}
+
+
+def format_validation(check: ValidationResult, lang: str) -> dict:
+    """Describe only approved field names, never the submitted values."""
+    ar = lang == "ar"
+    if check.ambiguous:
+        message = (
+            "يرجى تحديد بيانات عميل واحد دون قيم متعارضة."
+            if ar
+            else "Please provide one unambiguous set of values for a single customer."
+        )
+    else:
+        parts = []
+        for names, prefix in (
+            (
+                check.invalid,
+                "قيم غير صالحة للحقول التالية" if ar else "Invalid values for",
+            ),
+            (check.missing, "يرجى تحديد" if ar else "Please provide"),
+        ):
+            if names:
+                labels = ("، " if ar else ", ").join(
+                    _LABELS[name][ar] for name in names
+                )
+                parts.append(f"{prefix} {labels}.")
+        message = " ".join(parts)
+    return {"answer": message, "sources": [], "tool_calls": []}
+
+
+def format_prediction(
+    arguments: CustomerArguments, result: PredictionResult, lang: str
+) -> dict:
+    """Use a single exact decimal value, including for very small probabilities."""
+    probability = format(Decimal(str(result.churn_probability)), "f")
+    prefix = (
+        "احتمال انسحاب العميل هو" if lang == "ar" else "Estimated churn probability is"
+    )
+    call = {
+        "name": "predict_churn",
+        "arguments": arguments.model_dump(),
+        "result": result.model_dump(),
+    }
+    return {"answer": f"{prefix} {probability}.", "sources": [], "tool_calls": [call]}
+
+
+def prediction_response(
+    question: str, *, client: httpx.Client | None = None
+) -> dict | None:
+    """Handle only direct prediction requests. Return None for other safe intents."""
+
+    def handle(text: str) -> dict | None:
+        if not _REQUEST.match(_normalize(text)):
+            return None
+        lang = detect_language(text)
+        check = validate_customer_fields(extract_customer_fields(text))
+        if check.arguments is None:
+            return format_validation(check, lang)
+        result = predict_churn(check.arguments, client=client)
+        return format_prediction(check.arguments, result, lang)
+
+    return guarded_answer(question, handle)
