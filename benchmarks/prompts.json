@@ -1,7 +1,62 @@
 [
-  {"id": "p1", "category": "short_qa", "prompt": "Explain what a Docker container is in two short sentences."},
-  {"id": "p2", "category": "json_extract", "prompt": "Return ONLY valid JSON with keys \"service\" and \"tier\" for: Ollama local LLM on RTX 3050."},
-  {"id": "p3", "category": "reasoning", "prompt": "If 3 requests take 1.2s total on a warm model, what is the average latency per request in ms? Show the number only."},
-  {"id": "p4", "category": "code", "prompt": "Write a 3-line Python function that computes tokens_per_second given eval_count and eval_duration_ns."},
-  {"id": "p5", "category": "finops", "prompt": "Give one concise bullet point on how keep_alive affects GPU VRAM and cold starts."}
+  {
+    "id": "p1",
+    "lang": "en",
+    "category": "short_qa",
+    "prompt": "Explain what a Docker container is in two short sentences."
+  },
+  {
+    "id": "p2",
+    "lang": "en",
+    "category": "json_extract",
+    "prompt": "Return ONLY valid JSON with keys \"service\" and \"tier\" for: Ollama local LLM on RTX 3050."
+  },
+  {
+    "id": "p3",
+    "lang": "en",
+    "category": "reasoning",
+    "prompt": "If 3 requests take 1.2s total on a warm model, what is the average latency per request in ms? Show the number only."
+  },
+  {
+    "id": "p4",
+    "lang": "en",
+    "category": "code",
+    "prompt": "Write a 3-line Python function that computes tokens_per_second given eval_count and eval_duration_ns."
+  },
+  {
+    "id": "p5",
+    "lang": "en",
+    "category": "finops",
+    "prompt": "Give one concise bullet point on how keep_alive affects GPU VRAM and cold starts."
+  },
+  {
+    "id": "ar1",
+    "lang": "ar",
+    "category": "churn_summary",
+    "prompt": "لخص في نقطتين سبب ارتفاع احتمال مغادرة عميل (Customer Churn) انخفضت زياراته للتطبيق بنسبة 60% خلال شهر."
+  },
+  {
+    "id": "ar2",
+    "lang": "ar",
+    "category": "churn_json",
+    "prompt": "أعد JSON فقط بالمفاتيح risk_level و next_action لعميل تأخر في الدفع مرتين مع بقاء الرد بالعربية."
+  },
+  {
+    "id": "ar3",
+    "lang": "ar",
+    "category": "churn_retention",
+    "prompt": "اكتب رسالة قصيرة ومهذبة بالعربية لإعادة تفعيل عميل أوقف اشتراكه دون مبالغة."
+  },
+  {
+    "id": "ar4",
+    "lang": "ar",
+    "category": "churn_triage",
+    "prompt": "صنف هذا العميل إلى Low أو Medium أو High مع سبب عربي من سطر واحد: 0 تذاكر دعم و30 يوم غياب."
+  },
+  {
+    "id": "ar5",
+    "lang": "ar",
+    "category": "churn_policy",
+    "prompt": "ما أهم معلومة يجب إخفاؤها أو عدم إرسالها لنموذج محلي عند تحليل بيانات Churn؟"
+  }
 ]

@@ -127,3 +127,14 @@ all prices require validation; a resilient multi-node design would cost more.
 
 See [architecture](ARCHITECTURE.md) for component boundaries and the
 [runbook](k8s/RUNBOOK.md) for verified results and manual cleanup options.
+
+
+---
+## Part 2 — Local LLM Serving & FinOps (Student 4)
+
+- **Environment:** Ollama `0.40.26`, NVIDIA RTX 3050 (4 GB VRAM), ~16 GB RAM, default model `qwen2.5:3b`, fallback `llama3.2:3b`.
+- **Pricing Basis (Explicit & Documented):** Zero vendor token API fees locally; **measured** compute is local GPU/host runtime (`load_ms`, `wall_s`, `eval_count` from `benchmarks/results_v2.json`), while **estimated** unit costs (`Cost per Request` and `Cost per 1M Output Tokens`) are illustrative planning figures using a documented reference power/cloud-equivalent assumption (mark as *estimated* until electricity tariff & utilization are metered).
+- **Measured Cold vs. Warm (`qwen2.5:3b`, `/api/chat`, n=10 each):**
+  - Cold (`keep_alive=0`): avg `load_ms` = 5369.10 ms, avg `wall_s` = 8.790s, avg `tokens/s` = 68.04.
+  - Warm (`keep_alive=10m`): avg `load_ms` = 6.38 ms (-99.88%), avg `wall_s` = 3.425s (-61.04%), avg `tokens/s` = 63.95.
+- **Idle Memory & Cost Trade-off:** Keeping `qwen2.5:3b` resident via `keep_alive=10m` eliminates multi-second reload spikes during active traffic at the cost of reserving VRAM/RAM while idle; use `keep_alive=0` or shorter TTL during extended off-peak windows.

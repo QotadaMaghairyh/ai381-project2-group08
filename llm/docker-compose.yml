@@ -1,0 +1,14 @@
+services:
+  ollama:
+    image: ollama/ollama:0.40.26
+    container_name: ai381-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=10m
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
