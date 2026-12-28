@@ -2,15 +2,17 @@
 
 import os
 import re
-from contextlib import asynccontextmanager
+import time
+from contextlib import asynccontextmanager, suppress
 from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, ConfigDict
 
-from llm import agent, retrieval
+from llm import agent, agent_metrics, retrieval
 
 
 class ChatRequest(BaseModel):
@@ -51,41 +53,11 @@ async def _body(request: Request) -> ChatRequest:
         raise HTTPException(422, "invalid_request") from None
 
 
-# Only these codes can cross the service boundary, even if an exception
-# unexpectedly contains upstream diagnostics instead of its usual short code.
-_UNAVAILABLE = {
-    "upstream_timeout",
-    "upstream_unavailable",
-    "invalid_churn_api_url",
-    "invalid_gateway_url",
-    "invalid_gateway_credentials",
-    "invalid_llm_model",
-    "gateway_timeout",
-    "gateway_unavailable",
-    "corpus_unavailable",
-    "unsafe_evidence",
-    "invalid_agent_mode",
-}
-_BAD_UPSTREAM = {
-    "prediction_contract_error",
-    "upstream_http_error",
-    "invalid_upstream_response",
-    "invalid_gateway_response",
-    "invalid_completion",
-    "unsafe_completion",
-    "invalid_tool_proposal",
-    "unverified_tool_arguments",
-    "incomplete_input_explanation",
-    "ungrounded_completion",
-    "unsafe_response",
-}
-
-
 def _service_error(exc: agent.AgentError | agent.PredictionError) -> HTTPException:
     code = exc.code if isinstance(exc, agent.AgentError) else str(exc)
-    if code in _UNAVAILABLE:
+    if code in agent.UNAVAILABLE_CODES:
         return HTTPException(503, code)
-    if code in _BAD_UPSTREAM:
+    if code in agent.BAD_UPSTREAM_CODES:
         return HTTPException(502, code)
     if code in {"gateway_message_limit", "sensitive_request"}:
         return HTTPException(422, code)
@@ -179,6 +151,33 @@ def create_app(client=None) -> FastAPI:
 
     app = FastAPI(title="AI381 Customer Churn Assistant", lifespan=lifespan)
     app.state.client = client
+
+    metrics = agent_metrics.AgentMetrics()
+
+    @app.middleware("http")
+    async def observe_chat(request: Request, call_next):
+        if request.method != "POST" or request.url.path != "/chat":
+            return await call_next(request)
+        start = time.perf_counter()
+        binding = agent_metrics.current.set(metrics)
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            agent_metrics.current.reset(binding)
+            run = getattr(request.state, "agent_run", None)
+            with suppress(Exception):
+                metrics.finish(
+                    status, run.route if run else "", time.perf_counter() - start
+                )
+
+    @app.get("/metrics", response_class=Response)
+    def scrape():
+        return Response(
+            generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST
+        )
 
     @app.get("/health")
     def health():

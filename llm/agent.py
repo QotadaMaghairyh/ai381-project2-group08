@@ -11,6 +11,7 @@ import json
 import os
 import re
 import unicodedata
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from llm import retrieval, telemetry
+from llm import agent_metrics, retrieval, telemetry
 from llm.guardrails import (
     check_input,
     contains_injection,
@@ -328,31 +329,37 @@ def _prediction_url() -> str:
 
 
 def predict_churn(
-    arguments: CustomerArguments, *, client: httpx.Client | None = None
+    arguments: CustomerArguments,
+    *,
+    client: httpx.Client | None = None,
+    _run: "_Run | None" = None,
 ) -> PredictionResult:
     """Perform exactly one POST to the configured Part 1 service, with no redirects."""
     if type(arguments) is not CustomerArguments:
         raise TypeError("Validated customer arguments required")
     payload = CustomerArguments.model_validate(arguments).model_dump()
     url = _prediction_url()
-    try:
-        post = client.post if client is not None else httpx.post
-        response = post(url, json=payload, timeout=5.0, follow_redirects=False)
-        if response.status_code != 200:
-            raise PredictionError(
-                "prediction_contract_error"
-                if response.status_code == 422
-                else "upstream_http_error"
+    with _operation(_run, "predict_churn") if _run else nullcontext({}) as attrs:
+        try:
+            post = client.post if client is not None else httpx.post
+            response = post(url, json=payload, timeout=5.0, follow_redirects=False)
+            if response.status_code != 200:
+                raise PredictionError(
+                    "prediction_contract_error"
+                    if response.status_code == 422
+                    else "upstream_http_error"
+                )
+            result = PredictionResult.model_validate(
+                _parse_object(response.content.decode("utf-8"))
             )
-        return PredictionResult.model_validate(
-            _parse_object(response.content.decode("utf-8"))
-        )
-    except httpx.TimeoutException:
-        raise PredictionError("upstream_timeout") from None
-    except (httpx.HTTPError, httpx.InvalidURL):
-        raise PredictionError("upstream_unavailable") from None
-    except (ValueError, RecursionError):
-        raise PredictionError("invalid_upstream_response") from None
+            attrs["model_version"] = result.model_version
+            return result
+        except httpx.TimeoutException:
+            raise PredictionError("upstream_timeout") from None
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise PredictionError("upstream_unavailable") from None
+        except (ValueError, RecursionError):
+            raise PredictionError("invalid_upstream_response") from None
 
 
 _LABELS = {
@@ -426,6 +433,36 @@ def prediction_response(
     return guarded_answer(question, handle)
 
 
+# Only these codes can cross the service boundary, even if an exception
+# unexpectedly contains upstream diagnostics instead of its usual short code.
+UNAVAILABLE_CODES = {
+    "upstream_timeout",
+    "upstream_unavailable",
+    "invalid_churn_api_url",
+    "invalid_gateway_url",
+    "invalid_gateway_credentials",
+    "invalid_llm_model",
+    "gateway_timeout",
+    "gateway_unavailable",
+    "corpus_unavailable",
+    "unsafe_evidence",
+    "invalid_agent_mode",
+}
+BAD_UPSTREAM_CODES = {
+    "prediction_contract_error",
+    "upstream_http_error",
+    "invalid_upstream_response",
+    "invalid_gateway_response",
+    "invalid_completion",
+    "unsafe_completion",
+    "invalid_tool_proposal",
+    "unverified_tool_arguments",
+    "incomplete_input_explanation",
+    "ungrounded_completion",
+    "unsafe_response",
+}
+
+
 class AgentError(RuntimeError):
     """Public error code and proposed HTTP mapping, without upstream diagnostics."""
 
@@ -439,10 +476,69 @@ class AgentError(RuntimeError):
 class _Run:
     """Per-context metadata only. Never store messages, arguments or completions."""
 
+    trace_id: str | None = None
     mode: str = ""
-    route: str = "refused"
+    route: str = "unrouted"
     operation: str | None = None
     usage: dict[str, int] | None = None
+
+
+def _error_code(exc: Exception) -> str:
+    if isinstance(exc, AgentError):
+        code = exc.code
+    elif isinstance(exc, PredictionError):
+        code = str(exc)
+    else:
+        return "internal_error"
+    allowed = (
+        UNAVAILABLE_CODES
+        | BAD_UPSTREAM_CODES
+        | {"sensitive_request", "gateway_message_limit", "gateway_http_error"}
+    )
+    return code if code in allowed else "internal_error"
+
+
+@contextmanager
+def _operation(run: _Run, name: str, *, model: str | None = None):
+    """Keep instrumentation failures separate from exceptions in the operation."""
+    attrs = {"operation": run.operation} if name == "llm" else {}
+    extra = {}
+    if model and check_input(model).ok and not _sensitive(model):
+        extra["model"] = model
+    stack = ExitStack()
+    try:
+        if name == "agent":
+            run.trace_id = telemetry.new_trace_id()
+        if not run.trace_id:
+            raise RuntimeError("Tracing unavailable")
+        record = stack.enter_context(
+            telemetry.span(name, trace_id=run.trace_id, attributes=attrs)
+        )
+    except Exception:
+        yield extra
+        return
+
+    try:
+        yield extra
+    except Exception as exc:
+        # Keep exception objects and their messages outside the telemetry helper.
+        record["status"] = "error"
+        extra["error_code"] = _error_code(exc)
+        raise
+    finally:
+        with suppress(Exception):
+            if name == "agent":
+                record["attributes"]["route"] = run.route
+                if run.mode:
+                    record["attributes"]["mode"] = run.mode
+            if name == "llm" and run.usage:
+                extra.update(run.usage)
+            stack.close()  # Student 3's span finalizes duration on exit.
+            snapshot = {
+                k: record[k] for k in ("span", "trace_id", "status", "duration_seconds")
+            }
+            snapshot["attributes"] = {**record["attributes"], **extra}
+            agent_metrics.publish(snapshot)
 
 
 _last_run: ContextVar[_Run | None] = ContextVar("agent_run", default=None)
@@ -483,6 +579,28 @@ def _gateway_url() -> str:
     raise AgentError("invalid_gateway_url", 503)
 
 
+def _reported_usage(usage: object) -> dict[str, int] | None:
+    """Keep valid, consistent counts. Never fill missing counts with zero."""
+    if not isinstance(usage, dict):
+        return None
+    counts = {
+        k: usage[k]
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+        if k in usage
+    }
+    if not counts or any(
+        type(n) is not int or not 0 <= n < 2**63 for n in counts.values()
+    ):
+        return None
+    if "total_tokens" in counts:
+        subtotal = sum(n for k, n in counts.items() if k != "total_tokens")
+        if subtotal > counts["total_tokens"] or (
+            len(counts) == 3 and subtotal != counts["total_tokens"]
+        ):
+            return None
+    return counts
+
+
 def _completion(data: dict, model: str, run: _Run) -> str:
     """Validate the text-only gateway envelope and retain only reported counts."""
     choices = data.get("choices")
@@ -508,13 +626,7 @@ def _completion(data: dict, model: str, run: _Run) -> str:
         or set(message) - {"role", "content"}
     ):
         raise AgentError("invalid_gateway_response")
-    usage = data.get("usage")
-    if isinstance(usage, dict):
-        run.usage = {
-            key: usage[key]
-            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-            if type(usage.get(key)) is int and 0 <= usage[key] <= 2**63 - 1
-        } or None
+    run.usage = _reported_usage(data.get("usage"))
     content = message.get("content")
     if not isinstance(content, str) or not content.strip() or len(content) > 1200:
         raise AgentError("invalid_completion")
@@ -523,7 +635,8 @@ def _completion(data: dict, model: str, run: _Run) -> str:
     return content.strip()
 
 
-def _complete(client, model: str | None, run: _Run, system: str, payload: dict) -> str:
+@contextmanager
+def _complete(client, model: str | None, run: _Run, system: str, payload: dict):
     """One bounded, non-streaming request. Never set credentials on a shared client."""
     model = os.getenv("LLM_MODEL") if model is None else model
     if (
@@ -548,27 +661,33 @@ def _complete(client, model: str | None, run: _Run, system: str, payload: dict) 
             {"role": "user", "content": user},
         ],
     }
-    try:
-        post = client.post if client is not None else httpx.post
-        response = post(
-            _gateway_url(),
-            json=body,
-            headers=headers,
-            timeout=httpx.Timeout(65.0, connect=5.0),
-            follow_redirects=False,
-        )
-        if response.status_code != 200:
-            raise AgentError(
-                "gateway_http_error",
-                503 if response.status_code in {429, 503, 504} else 502,
+    url = _gateway_url()
+    with _operation(run, "llm", model=model):
+        try:
+            post = client.post if client is not None else httpx.post
+            response = post(
+                url,
+                json=body,
+                headers=headers,
+                timeout=httpx.Timeout(65.0, connect=5.0),
+                follow_redirects=False,
             )
-        return _completion(_parse_object(response.content.decode("utf-8")), model, run)
-    except httpx.TimeoutException:
-        raise AgentError("gateway_timeout", 503) from None
-    except (httpx.HTTPError, httpx.InvalidURL):
-        raise AgentError("gateway_unavailable", 503) from None
-    except (ValueError, RecursionError):
-        raise AgentError("invalid_gateway_response") from None
+            if response.status_code != 200:
+                raise AgentError(
+                    "gateway_http_error",
+                    503 if response.status_code in {429, 503, 504} else 502,
+                )
+            content = _completion(
+                _parse_object(response.content.decode("utf-8")), model, run
+            )
+        except httpx.TimeoutException:
+            raise AgentError("gateway_timeout", 503) from None
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise AgentError("gateway_unavailable", 503) from None
+        except (ValueError, RecursionError):
+            raise AgentError("invalid_gateway_response") from None
+        # Include proposal or grounding validation in the same LLM operation.
+        yield content
 
 
 _ACTION_PROMPT = (
@@ -579,12 +698,8 @@ _ACTION_PROMPT = (
 )
 
 
-def _authorize(
-    question: str, evidence: ExtractionResult, client, model, run: _Run
-) -> bool:
-    """Only one exact action can authorize execution. Reject any conflicting proposal."""
-    run.operation = "tool_proposal"
-    content = _complete(client, model, run, _ACTION_PROMPT, {"question": question})
+def _authorize(content: str, evidence: ExtractionResult) -> bool:
+    """Only one exact action can authorize execution. Reject conflicting proposals."""
     try:
         proposal = _parse_object(content)
     except (ValueError, RecursionError):
@@ -613,22 +728,18 @@ def _predict_request(question: str, lang: str, client, model, run: _Run) -> dict
         run.route = "invalid" if check.invalid else "clarification"
         return format_validation(check, lang)
     if run.mode == "hybrid":
-        with telemetry.span("llm", attributes={"operation": "tool_proposal"}):
-            if not _authorize(question, evidence, client, model, run):
+        run.operation = "tool_proposal"
+        with _complete(
+            client, model, run, _ACTION_PROMPT, {"question": question}
+        ) as content:
+            if not _authorize(content, evidence):
                 run.route = "clarification"
                 return format_validation(ValidationResult(ambiguous=True), lang)
-    with telemetry.span("predict_churn"):
-        try:
-            result = predict_churn(check.arguments, client=client)
-        except PredictionError as exc:
-            code = str(exc)
-            status = (
-                503
-                if code
-                in {"upstream_timeout", "upstream_unavailable", "invalid_churn_api_url"}
-                else 502
-            )
-            raise AgentError(code, status) from None
+    try:
+        result = predict_churn(check.arguments, client=client, _run=run)
+    except PredictionError as exc:
+        code = str(exc)
+        raise AgentError(code, 503 if code in UNAVAILABLE_CODES else 502) from None
     return format_prediction(check.arguments, result, lang)
 
 
@@ -680,7 +791,7 @@ def _grounded_source(
 def _knowledge(
     question: str, lang: str, needs_fields: bool, client, model, run: _Run
 ) -> dict:
-    with telemetry.span("retrieval"):
+    with _operation(run, "retrieval"):
         try:
             with _index_lock:
                 index = _index()
@@ -704,8 +815,7 @@ def _knowledge(
         "question": question,
         "evidence": [h.text for h in hits],
     }
-    with telemetry.span("llm", attributes={"operation": "generation"}):
-        text = _complete(client, model, run, _KNOWLEDGE_PROMPT, payload)
+    with _complete(client, model, run, _KNOWLEDGE_PROMPT, payload) as text:
         if text == "INSUFFICIENT":
             return _abstain(lang, run)
         source = _grounded_source(question, text, hits, needs_fields)
@@ -770,14 +880,10 @@ def answer(question: str, client=None, model=None) -> dict:
     """Guard, route and validate one request. The caller retains ownership of its client."""
     run = _Run()
     _last_run.set(run)
-    with telemetry.span("agent") as record:
-        try:
-            reply = guarded_answer(
-                question, lambda text: _route(text, client, model, run)
-            )
-        finally:
-            record["attributes"].update(mode=run.mode, route=run.route)
+    with _operation(run, "agent"):
+        reply = guarded_answer(question, lambda text: _route(text, client, model, run))
         if "refused" in reply:
+            run.route = "refused"
             return reply  # Unmodified, localized response from guarded_answer.
         serialized = json.dumps(reply, ensure_ascii=False, allow_nan=False)
         if (
