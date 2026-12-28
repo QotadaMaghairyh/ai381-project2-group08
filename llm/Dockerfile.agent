@@ -1,0 +1,35 @@
+# Build from the repository root: docker build -f llm/Dockerfile.agent -t ai381-agent:local .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1
+
+WORKDIR /app
+
+# HTTPX is a runtime client here. Match requirements-dev and the MLflow CI
+# SQLAlchemy pin without installing Ruff or pytest. Retrieval imports SciPy.
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir --no-compile --disable-pip-version-check \
+        -r requirements.txt httpx==0.28.1 SQLAlchemy==2.0.59 scipy==1.17.1 \
+    && python -m pip check
+
+# Keep code and allowlisted evidence root-owned. The service needs only /tmp writable.
+COPY llm/agent.py llm/api.py llm/agent_metrics.py llm/retrieval.py \
+     llm/guardrails.py llm/telemetry.py ./llm/
+COPY llm/docs/approved_sources.json \
+     llm/docs/churn_basics_en.txt llm/docs/churn_basics_ar.txt \
+     llm/docs/prediction_inputs_en.txt llm/docs/prediction_inputs_ar.txt \
+     llm/docs/prediction_results_en.txt llm/docs/prediction_results_ar.txt ./llm/docs/
+
+USER 10001:10001
+EXPOSE 8002
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3).close()"]
+
+# A single process owns the in-memory registry and retrieval index.
+CMD ["python", "-m", "uvicorn", "llm.api:app", "--host", "0.0.0.0", "--port", "8002", "--workers", "1", "--no-access-log"]
