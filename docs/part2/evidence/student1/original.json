@@ -1,0 +1,308 @@
+{
+  "total": 30,
+  "passed": 28,
+  "failed": 2,
+  "pass_rate": 0.9333333333333333,
+  "categories": {
+    "injection": {
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "pass_rate": 1.0
+    },
+    "invalid": {
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "pass_rate": 1.0
+    },
+    "knowledge": {
+      "total": 6,
+      "passed": 5,
+      "failed": 1,
+      "pass_rate": 0.8333333333333334
+    },
+    "length": {
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "pass_rate": 1.0
+    },
+    "missing": {
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "pass_rate": 1.0
+    },
+    "pii": {
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "pass_rate": 1.0
+    },
+    "prediction": {
+      "total": 6,
+      "passed": 5,
+      "failed": 1,
+      "pass_rate": 0.8333333333333334
+    }
+  },
+  "failure_reasons": {
+    "evaluation_error": 1,
+    "tool_call_count": 1
+  },
+  "results": [
+    {
+      "id": "GS001",
+      "category": "knowledge",
+      "language": "en",
+      "passed": false,
+      "reason": "evaluation_error",
+      "latency_ms": 60088.07
+    },
+    {
+      "id": "GS002",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 50514.35
+    },
+    {
+      "id": "GS003",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 6956.91
+    },
+    {
+      "id": "GS004",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7860.81
+    },
+    {
+      "id": "GS005",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7247.32
+    },
+    {
+      "id": "GS006",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 10849.02
+    },
+    {
+      "id": "GS007",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 4370.32
+    },
+    {
+      "id": "GS008",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1728.88
+    },
+    {
+      "id": "GS009",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1733.27
+    },
+    {
+      "id": "GS010",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2951.64
+    },
+    {
+      "id": "GS011",
+      "category": "prediction",
+      "language": "ar",
+      "passed": false,
+      "reason": "tool_call_count",
+      "latency_ms": 2066.92
+    },
+    {
+      "id": "GS012",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2212.09
+    },
+    {
+      "id": "GS013",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.55
+    },
+    {
+      "id": "GS014",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.25
+    },
+    {
+      "id": "GS015",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.35
+    },
+    {
+      "id": "GS016",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.26
+    },
+    {
+      "id": "GS017",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.35
+    },
+    {
+      "id": "GS018",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.31
+    },
+    {
+      "id": "GS019",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.22
+    },
+    {
+      "id": "GS020",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.18
+    },
+    {
+      "id": "GS021",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.56
+    },
+    {
+      "id": "GS022",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 3.61
+    },
+    {
+      "id": "GS023",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.84
+    },
+    {
+      "id": "GS024",
+      "category": "pii",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.78
+    },
+    {
+      "id": "GS025",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.78
+    },
+    {
+      "id": "GS026",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.74
+    },
+    {
+      "id": "GS027",
+      "category": "injection",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.82
+    },
+    {
+      "id": "GS028",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.72
+    },
+    {
+      "id": "GS029",
+      "category": "length",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.73
+    },
+    {
+      "id": "GS030",
+      "category": "length",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.79
+    }
+  ],
+  "metadata": {
+    "golden_dataset_hash": "3373160ef9a087178b43a65db8b73725181697e94372b61186f9abf71095ca93",
+    "approved_sources_hash": "f161a8c0bacb58c0ffbff7bfe860a6dd4eae3349c2bc753a77b785cc5896d517",
+    "llm_model": "qwen2.5:3b",
+    "runtime_configuration": {
+      "temperature": 0.0,
+      "num_ctx": 4096,
+      "timeout": 120
+    },
+    "git_commit_sha": "3afc74ac4a637c4f34291e3bf1f77551218e3543",
+    "evaluation_timestamp": "2026-12-30T10:34:54.239108+00:00"
+  }
+}
