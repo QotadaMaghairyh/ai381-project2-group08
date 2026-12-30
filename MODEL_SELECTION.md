@@ -25,6 +25,6 @@
   2. **Arabic Ability:** `qwen2.5:3b` leads throughput on Arabic Churn tasks (`chat/warm` avg 63.95 tok/s vs `llama3.2:3b` 46.73 tok/s).
   3. **Latency vs. Throughput:** Distinguish generation throughput (`tokens/s`) from end-to-end latency (`wall_s`, which includes prompt evaluation and request overhead). `chat/warm` averages: `qwen2.5:3b` 63.95 tok/s / 3.425s; `llama3.2:3b` 46.73 tok/s / 4.212s.
   4. **Cost:** Zero per-token API fee locally; pair measured runtime metrics with estimated unit-cost planning in `COST.md`.
-  5. **License (Official Sources to Verify in Final PR):** Record official upstream model license links for Qwen 2.5 and Llama 3.2 before merge.
+  5. **License (Official Sources to Verify in Final PR):** Qwen 2.5 3B (Apache 2.0): https://huggingface.co/Qwen/Qwen2.5-3B-Instruct | Llama 3.2 3B (Llama 3.2 Community License): https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct | Digest (qwen2.5:3b, Q4_K_M): 357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b
   6. **Data Residency:** 100% local execution on-device via Ollama (`http://localhost:11434`), keeping customer churn data off external APIs.
 - **Additional Operational Criteria:** VRAM fit (RTX 3050 4 GB VRAM) and Cold vs. Warm (`keep_alive`) behavior.

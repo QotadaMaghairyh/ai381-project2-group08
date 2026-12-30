@@ -138,3 +138,10 @@ See [architecture](ARCHITECTURE.md) for component boundaries and the
   - Cold (`keep_alive=0`): avg `load_ms` = 5369.10 ms, avg `wall_s` = 8.790s, avg `tokens/s` = 68.04.
   - Warm (`keep_alive=10m`): avg `load_ms` = 6.38 ms (-99.88%), avg `wall_s` = 3.425s (-61.04%), avg `tokens/s` = 63.95.
 - **Idle Memory & Cost Trade-off:** Keeping `qwen2.5:3b` resident via `keep_alive=10m` eliminates multi-second reload spikes during active traffic at the cost of reserving VRAM/RAM while idle; use `keep_alive=0` or shorter TTL during extended off-peak windows.
+
+### Live Integrated Evaluation & Regression Gate — Codespaces (CPU, Qotada)
+- **Model:** qwen2.5:3b (Q4_K_M), Digest: 357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b
+- **Runtime Config:** Ollama 0.40.26, temperature=0.0, num_ctx=4096
+- **Score & Tokens:** 30/30 (12 LLM requests), 1850 Prompt + 338 Completion = 2188 Total Tokens.
+- **Cold vs. Eval Latency (CPU):** Cold load ~108s; eval + Regression Gate after load 62.29s (prior run: 54s).
+- **FinOps:** $0 API fees. Local RTX 3050 cold load (~5.37s) vs Codespaces CPU (~108s).
