@@ -37,6 +37,10 @@ jobs:
 
   build-and-push:
     needs: validate
+    outputs:
+      image_digest: ${{ steps.build.outputs.digest }}
+      commit_sha: ${{ steps.revision.outputs.sha }}
+      image_name: ${{ steps.owner.outputs.image_name }}
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
@@ -44,16 +48,28 @@ jobs:
       - name: Set short SHA tag
         id: meta
         run: echo "sha_short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Record full commit SHA
+        id: revision
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          test "$SHA" = "$GITHUB_SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
       - name: Normalize owner lowercase
         id: owner
-        run: echo "lc=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        run: |
+          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "lc=$OWNER" >> "$GITHUB_OUTPUT"
+          echo "image_name=ghcr.io/$OWNER/ai381-llm-gateway" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - name: Build and push gateway image
+        id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.llm
@@ -61,3 +77,327 @@ jobs:
           tags: |
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:sha-${{ steps.meta.outputs.sha_short }}
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:${{ github.sha }}
+
+  live-evaluation:
+    name: Real LLM Evaluation and Regression Gate
+    needs: [validate, build-and-push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    permissions:
+      contents: read
+      packages: read
+
+    outputs:
+      verified_image: ${{ steps.gate.outputs.verified_image }}
+      verified_sha: ${{ steps.gate.outputs.verified_sha }}
+      verified_model_digest: ${{ steps.gate.outputs.verified_model_digest }}
+
+    steps:
+      - name: Checkout evaluated commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install evaluation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt "SQLAlchemy==2.0.59"
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify immutable build identity
+        env:
+          BUILD_SHA: ${{ needs.build-and-push.outputs.commit_sha }}
+          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
+          IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
+        run: |
+          set -euo pipefail
+          test "$BUILD_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test -n "$IMAGE_NAME"
+          echo "Build identity verified"
+
+      - name: Run genuine golden evaluation and regression gate
+        id: gate
+        env:
+          GATEWAY_IMAGE: ${{ needs.build-and-push.outputs.image_name }}@${{ needs.build-and-push.outputs.image_digest }}
+        run: bash llm/eval/run_live_ci.sh
+
+      - name: Upload evaluation evidence
+        if: always() && steps.gate.outputs.evidence_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: llm-gate-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.gate.outputs.evidence_dir }}/eval_report.json
+            ${{ steps.gate.outputs.evidence_dir }}/ci_gate_receipt.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  promote-overlay:
+    name: Promote Evaluated Gateway Image
+    needs: [build-and-push, live-evaluation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.build-and-push.result == 'success' &&
+      needs.live-evaluation.result == 'success'
+
+    permissions:
+      contents: write
+
+    concurrency:
+      group: student3-overlay-promotion
+      cancel-in-progress: false
+
+    env:
+      VERIFIED_IMAGE: ${{ needs.live-evaluation.outputs.verified_image }}
+      VERIFIED_SHA: ${{ needs.live-evaluation.outputs.verified_sha }}
+      VERIFIED_MODEL_DIGEST: ${{ needs.live-evaluation.outputs.verified_model_digest }}
+      BUILD_IMAGE: ${{ needs.build-and-push.outputs.image_name }}@${{ needs.build-and-push.outputs.image_digest }}
+      BUILD_SHA: ${{ needs.build-and-push.outputs.commit_sha }}
+
+    steps:
+      - name: Checkout evaluated revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Verify promotion identity
+        run: |
+          set -euo pipefail
+
+          EXPECTED_DIGEST="357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+
+          [[ "$VERIFIED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VERIFIED_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+
+          test "$VERIFIED_SHA" = "$GITHUB_SHA"
+          test "$BUILD_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$VERIFIED_IMAGE" = "$BUILD_IMAGE"
+          test "$VERIFIED_MODEL_DIGEST" = "$EXPECTED_DIGEST"
+
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          EXPECTED_IMAGE="ghcr.io/$OWNER/ai381-llm-gateway"
+
+          test "${VERIFIED_IMAGE%@*}" = "$EXPECTED_IMAGE"
+
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+
+          echo "Promotion identity verified"
+
+      - name: Install YAML parser
+        run: python -m pip install pyyaml
+
+      - name: Update overlay with evaluated image digest
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          root = Path("deploy/overlays/student3")
+          path = root / "kustomization.yaml"
+          gateway = root / "llm-gateway.yaml"
+
+          documents = list(yaml.safe_load_all(gateway.read_text()))
+          deployment = next(
+              doc for doc in documents
+              if doc and doc.get("kind") == "Deployment"
+              and doc["metadata"]["name"] == "llm-gateway"
+          )
+
+          containers = deployment["spec"]["template"]["spec"]["containers"]
+          container = next(
+              item for item in containers
+              if item["name"] == "llm-gateway"
+          )
+
+          env = {
+              item["name"]: item.get("value")
+              for item in container.get("env", [])
+          }
+
+          if env.get("LLM_MODEL") != "qwen2.5:3b":
+              raise SystemExit("BLOCKED: Deployment model mismatch")
+
+          image, digest = os.environ["VERIFIED_IMAGE"].split("@")
+
+          if container["image"].split("@")[0].split(":")[0] != image:
+              raise SystemExit("BLOCKED: Gateway image repository mismatch")
+
+          data = yaml.safe_load(path.read_text())
+
+          images = [
+              item for item in data.get("images", [])
+              if item["name"] != image
+          ]
+
+          images.append({
+              "name": image,
+              "newName": image,
+              "digest": digest,
+          })
+
+          data["images"] = images
+
+          path.write_text(
+              yaml.safe_dump(data, sort_keys=False),
+              encoding="utf-8",
+          )
+
+          print("Evaluated image digest pinned successfully.")
+          PY
+
+      - name: Verify rendered deployment image
+        run: |
+          set -euo pipefail
+
+          kubectl kustomize deploy/overlays/student3 \
+            > "$RUNNER_TEMP/rendered-overlay.yaml"
+
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "rendered-overlay.yaml"
+          docs = list(yaml.safe_load_all(path.read_text()))
+
+          images = [
+              container["image"]
+              for doc in docs
+              if doc and doc.get("kind") == "Deployment"
+              and doc["metadata"]["name"] == "llm-gateway"
+              for container in doc["spec"]["template"]["spec"]["containers"]
+              if container["name"] == "llm-gateway"
+          ]
+
+          if images != [os.environ["VERIFIED_IMAGE"]]:
+              raise SystemExit("BLOCKED: Rendered image mismatch")
+
+          print("Rendered deployment image verified.")
+          PY
+
+      - name: Create GitOps promotion branch
+        run: |
+          set -euo pipefail
+
+          FILE="deploy/overlays/student3/kustomization.yaml"
+
+          if git diff --quiet -- "$FILE"; then
+            echo "Overlay already uses the evaluated image."
+            exit 0
+          fi
+
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+
+          BRANCH="chore/promote-llm-gateway-${GITHUB_SHA}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git switch -c "$BRANCH"
+          git add "$FILE"
+          git diff --cached --check
+
+          git commit -m "chore(gitops): promote evaluated gateway ${GITHUB_SHA}"
+          git push origin "$BRANCH"
+
+          echo "Promotion branch created: $BRANCH"
+
+  pr-live-evaluation:
+    name: PR Real Golden Evaluation Gate
+    needs: validate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout PR revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install evaluation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt "SQLAlchemy==2.0.59"
+
+      - name: Build local gateway image without publishing
+        id: local-build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+          docker build \
+            --iidfile "$RUNNER_TEMP/gateway-image.id" \
+            -f Dockerfile.llm .
+
+          IMAGE_ID="$(cat "$RUNNER_TEMP/gateway-image.id")"
+
+          [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+          echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run real PR evaluation and regression gate
+        id: gate
+        env:
+          GATEWAY_IMAGE: ${{ steps.local-build.outputs.image_id }}
+          AGENT_PREDICTION_DIAGNOSTICS: ${{ github.event.pull_request.number == 12 && '1' || '0' }}
+          WEB_CONCURRENCY: "1"
+        run: bash llm/eval/run_live_ci.sh
+
+      - name: Collect sanitized prediction diagnostics
+        if: always() && github.event.pull_request.number == 12
+        shell: bash
+        run: bash llm/eval/collect_diagnostics.sh
+
+      - name: Upload sanitized prediction diagnostics
+        if: always() && github.event.pull_request.number == 12
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-decisions.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload PR evaluation evidence
+        if: always() && steps.gate.outputs.evidence_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-evaluation-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.gate.outputs.evidence_dir }}/eval_report.json
+            ${{ steps.gate.outputs.evidence_dir }}/ci_gate_receipt.json
+          retention-days: 14
+          if-no-files-found: warn

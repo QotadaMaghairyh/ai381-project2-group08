@@ -189,9 +189,46 @@ def test_mlflow_training_to_inference(tmp_path, monkeypatch):
         assert not exports.exists(), "Bootstrap must not use the committed champion"
         assert not client.search_registered_models(), "Registry must start empty"
 
+        # Isolated test evidence for MLflow integration only.
+        # Never use these fixtures as production evaluation evidence.
+        test_digest = "a" * 64
+        golden_hash = "b" * 64
+
+        gate_report = sandbox / "test-gate-report.json"
+        gate_receipt = sandbox / "test-gate-receipt.json"
+
+        gate_report.write_text(json.dumps({
+            "test_fixture": True,
+            "metadata": {
+                "git_commit_sha": sha,
+                "golden_dataset_hash": golden_hash,
+            },
+        }))
+
+        gate_receipt.write_text(json.dumps({
+            "test_fixture": True,
+            "passed": True,
+            "exit_code": 0,
+            "git_commit_sha": sha,
+            "expected_commit_sha": sha,
+            "golden_dataset_hash": golden_hash,
+            "model_digest": test_digest,
+            "llm_model": "test-only",
+            "report_path": str(gate_report),
+            "report_sha256": hashlib.sha256(
+                gate_report.read_bytes()
+            ).hexdigest(),
+        }))
+
+        env["DEPLOY_MODEL_DIGEST"] = test_digest
+        report["synthetic_gate_fixture"] = True
+
         def promote(*extra, expected=0):
             return _run(
                 sandbox, env, "scripts/promote.py", "--batch", batch,
+                "--gate-receipt", str(gate_receipt),
+                "--expected-commit-sha", sha,
+                "--expected-golden-hash", golden_hash,
                 *extra, expected=expected,
             )
 

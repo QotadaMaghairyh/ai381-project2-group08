@@ -72,7 +72,7 @@ def run_gate(
     fake_python.write_text(
         """#!/usr/bin/env bash
 set -euo pipefail
-if [[ "$2" == "llm.eval.run_eval" ]]; then
+if [[ "${1:-}" == "-m" && "${2:-}" == "llm.eval.run_eval" ]]; then
     if [[ " $* " != *" --approved-sources $APPROVED_SOURCES "* ]]; then
         exit 2
     fi
@@ -107,6 +107,10 @@ exec "$REAL_PYTHON" "$@"
         "REAL_PYTHON": sys.executable,
         "FAKE_REPORT": str(fixture),
         "FAKE_STATUS": str(status),
+        "GITHUB_SHA": "b" * 40,
+        "MODEL_DIGEST": "c" * 64,
+        "GATE_RECEIPT": str(tmp_path / "receipt.json"),
+        "MEASUREMENTS_FILE": str(tmp_path / "measurements.json"),
         "MIN_PASS_RATE": "0.90",
         "APPROVED_SOURCES": str(sources),
         "LLM_MODEL": model,
@@ -128,6 +132,16 @@ def test_runner_passes(reports, tmp_path):
     result = run_gate(baseline, candidate, tmp_path, report, 0)
     assert result.returncode == 0
     assert "REGRESSION GATE: PASSED" in result.stdout
+
+    receipt = json.loads(
+        (tmp_path / "receipt.json").read_text(encoding="utf-8")
+    )
+
+    assert receipt["passed"] is True
+    assert receipt["exit_code"] == 0
+    assert receipt["git_commit_sha"] == "b" * 40
+    assert receipt["model_digest"] == "c" * 64
+    assert receipt["report_sha256"] == file_hash(candidate)
 
 
 @pytest.mark.parametrize("case_id", ["GS001", "GS007", "GS023"])
@@ -232,3 +246,40 @@ def test_runner_protects_runtime_config(reports, tmp_path):
 
     assert result.returncode != 0
     assert json.loads(runtime.read_text()) == {"temperature": 0}
+
+
+def test_stale_receipt_removed_on_missing_baseline(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+    baseline.unlink()
+
+    result = run_gate(baseline, candidate, tmp_path, report, 0)
+
+    assert result.returncode != 0
+    assert not receipt.exists()
+
+
+def test_stale_receipt_removed_on_execution_failure(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+
+    result = run_gate(baseline, candidate, tmp_path, report, 2)
+
+    assert result.returncode != 0
+    assert not receipt.exists()
+
+
+def test_stale_receipt_removed_on_regression(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+
+    report["results"][0]["passed"] = False
+    report["results"][0]["reason"] = "keyword_mismatch"
+
+    result = run_gate(baseline, candidate, tmp_path, report, 1)
+
+    assert result.returncode != 0
+    assert not receipt.exists()

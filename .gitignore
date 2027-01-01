@@ -3,3 +3,4 @@ mlartifacts/
 
 **/__pycache__/
 *.pyc
+artifacts/ci_gate_receipt.json
