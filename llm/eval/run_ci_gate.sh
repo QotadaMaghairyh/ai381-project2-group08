@@ -7,6 +7,7 @@ OUTPUT="${2:-eval_report.json}"
 CHAT_URL="${CHAT_URL:-http://localhost:8002/chat}"
 PREDICT_URL="${PREDICT_URL:-http://localhost:8000/predict}"
 MIN_PASS_RATE="${MIN_PASS_RATE:-0.90}"
+GATE_RECEIPT="${GATE_RECEIPT:-artifacts/ci_gate_receipt.json}"
 
 if [[ ! -s "$BASELINE" ]]; then
     echo "ERROR: Real baseline report is missing."
@@ -63,7 +64,7 @@ sys.exit(0 if valid else 1)
     exit 1
 fi
 
-rm -f -- "$OUTPUT"
+rm -f -- "$OUTPUT" "$GATE_RECEIPT"
 
 eval_status=0
 
@@ -87,3 +88,66 @@ python -m llm.eval.regression_gate \
     --baseline "$BASELINE" \
     --candidate "$OUTPUT" \
     --min-pass-rate "$MIN_PASS_RATE"
+
+mkdir -p "$(dirname "$GATE_RECEIPT")"
+
+REPORT_PATH="$OUTPUT" \
+GATE_RECEIPT="$GATE_RECEIPT" \
+EXPECTED_SHA="${GITHUB_SHA:-${GIT_SHA:-}}" \
+python - <<'PY'
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+
+report_path = Path(os.environ["REPORT_PATH"])
+receipt_path = Path(os.environ["GATE_RECEIPT"])
+
+if not report_path.is_file() or report_path.stat().st_size == 0:
+    raise SystemExit("ERROR: Evaluation report missing when writing gate receipt.")
+
+report = json.loads(report_path.read_text(encoding="utf-8"))
+meta = report.get("metadata")
+if not isinstance(meta, dict):
+    raise SystemExit("ERROR: Evaluation report metadata is missing or invalid.")
+
+commit_sha = (meta.get("git_commit_sha") or "").strip().lower()
+if not commit_sha:
+    raise SystemExit("ERROR: git_commit_sha missing from evaluation report metadata.")
+
+expected_sha = (os.environ.get("EXPECTED_SHA") or "").strip().lower()
+if not expected_sha:
+    try:
+        expected_sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip().lower()
+    except Exception as exc:
+        raise SystemExit(f"ERROR: Unable to resolve expected commit SHA: {exc}") from exc
+
+if not (expected_sha.startswith(commit_sha) or commit_sha.startswith(expected_sha)):
+    raise SystemExit(
+        f"ERROR: Gate commit SHA mismatch (report={commit_sha}, expected={expected_sha})."
+    )
+
+golden_hash = (meta.get("golden_dataset_hash") or "").strip().lower()
+approved_hash = (meta.get("approved_sources_hash") or "").strip().lower()
+llm_model = (meta.get("llm_model") or "").strip()
+
+if not golden_hash or not llm_model:
+    raise SystemExit("ERROR: Required reproducibility metadata missing from report.")
+
+receipt = {
+    "passed": True,
+    "exit_code": 0,
+    "report_path": str(report_path),
+    "report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
+    "git_commit_sha": commit_sha,
+    "expected_commit_sha": expected_sha,
+    "golden_dataset_hash": golden_hash,
+    "approved_sources_hash": approved_hash,
+    "llm_model": llm_model,
+}
+
+receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+PY
