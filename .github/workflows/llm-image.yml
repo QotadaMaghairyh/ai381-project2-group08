@@ -11,6 +11,9 @@ on:
       - "llm/**"
       - "drift/**"
       - "deploy/**"
+      - "!deploy/overlays/student3/kustomization.yaml"
+      - "requirements.txt"
+      - ".dockerignore"
       - "monitoring/**"
       - "Dockerfile.llm"
       - ".github/workflows/llm-image.yml"
@@ -41,6 +44,8 @@ jobs:
       image_digest: ${{ steps.build.outputs.digest }}
       commit_sha: ${{ steps.revision.outputs.sha }}
       image_name: ${{ steps.owner.outputs.image_name }}
+      agent_image_digest: ${{ steps.agent_build.outputs.digest }}
+      agent_image_name: ${{ steps.owner.outputs.agent_image_name }}
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
@@ -61,6 +66,7 @@ jobs:
           OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
           echo "lc=$OWNER" >> "$GITHUB_OUTPUT"
           echo "image_name=ghcr.io/$OWNER/ai381-llm-gateway" >> "$GITHUB_OUTPUT"
+          echo "agent_image_name=ghcr.io/$OWNER/ai381-agent" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -78,6 +84,17 @@ jobs:
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:sha-${{ steps.meta.outputs.sha_short }}
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:${{ github.sha }}
 
+      - name: Build and push agent image
+        id: agent_build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: llm/Dockerfile.agent
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.lc }}/ai381-agent:sha-${{ steps.meta.outputs.sha_short }}
+            ghcr.io/${{ steps.owner.outputs.lc }}/ai381-agent:${{ github.sha }}
+
   live-evaluation:
     name: Real LLM Evaluation and Regression Gate
     needs: [validate, build-and-push]
@@ -90,6 +107,7 @@ jobs:
 
     outputs:
       verified_image: ${{ steps.gate.outputs.verified_image }}
+      verified_agent_image: ${{ steps.gate.outputs.verified_agent_image }}
       verified_sha: ${{ steps.gate.outputs.verified_sha }}
       verified_model_digest: ${{ steps.gate.outputs.verified_model_digest }}
 
@@ -135,6 +153,7 @@ jobs:
         id: gate
         env:
           GATEWAY_IMAGE: ${{ needs.build-and-push.outputs.image_name }}@${{ needs.build-and-push.outputs.image_digest }}
+          AGENT_IMAGE: ${{ needs.build-and-push.outputs.agent_image_name }}@${{ needs.build-and-push.outputs.agent_image_digest }}
         run: bash llm/eval/run_live_ci.sh
 
       - name: Upload evaluation evidence
@@ -149,7 +168,7 @@ jobs:
           if-no-files-found: warn
 
   promote-overlay:
-    name: Promote Evaluated Gateway Image
+    name: Promote Evaluated Agent and Gateway
     needs: [build-and-push, live-evaluation]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -169,6 +188,8 @@ jobs:
 
     env:
       VERIFIED_IMAGE: ${{ needs.live-evaluation.outputs.verified_image }}
+      VERIFIED_AGENT_IMAGE: ${{ needs.live-evaluation.outputs.verified_agent_image }}
+      BUILD_AGENT_IMAGE: ${{ needs.build-and-push.outputs.agent_image_name }}@${{ needs.build-and-push.outputs.agent_image_digest }}
       VERIFIED_SHA: ${{ needs.live-evaluation.outputs.verified_sha }}
       VERIFIED_MODEL_DIGEST: ${{ needs.live-evaluation.outputs.verified_model_digest }}
       BUILD_IMAGE: ${{ needs.build-and-push.outputs.image_name }}@${{ needs.build-and-push.outputs.image_digest }}
@@ -193,12 +214,16 @@ jobs:
           test "$BUILD_SHA" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$VERIFIED_IMAGE" = "$BUILD_IMAGE"
+          [[ "$VERIFIED_AGENT_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+          test "$VERIFIED_AGENT_IMAGE" = "$BUILD_AGENT_IMAGE"
           test "$VERIFIED_MODEL_DIGEST" = "$EXPECTED_DIGEST"
 
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           EXPECTED_IMAGE="ghcr.io/$OWNER/ai381-llm-gateway"
 
           test "${VERIFIED_IMAGE%@*}" = "$EXPECTED_IMAGE"
+          EXPECTED_AGENT="ghcr.io/$OWNER/ai381-agent"
+          test "${VERIFIED_AGENT_IMAGE%@*}" = "$EXPECTED_AGENT"
 
           git fetch origin main
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
@@ -208,94 +233,68 @@ jobs:
       - name: Install YAML parser
         run: python -m pip install pyyaml
 
-      - name: Update overlay with evaluated image digest
+      - name: Pin and verify both evaluated images
+        shell: bash
         run: |
+          set -euo pipefail
           python - <<'PY'
           import os
+          import re
+          import subprocess
           from pathlib import Path
+
           import yaml
 
           root = Path("deploy/overlays/student3")
           path = root / "kustomization.yaml"
-          gateway = root / "llm-gateway.yaml"
-
-          documents = list(yaml.safe_load_all(gateway.read_text()))
-          deployment = next(
-              doc for doc in documents
-              if doc and doc.get("kind") == "Deployment"
-              and doc["metadata"]["name"] == "llm-gateway"
-          )
-
-          containers = deployment["spec"]["template"]["spec"]["containers"]
-          container = next(
-              item for item in containers
-              if item["name"] == "llm-gateway"
-          )
-
-          env = {
-              item["name"]: item.get("value")
-              for item in container.get("env", [])
+          owner = os.environ["GITHUB_REPOSITORY_OWNER"].lower()
+          refs = {
+              "agent": os.environ["VERIFIED_AGENT_IMAGE"],
+              "llm-gateway": os.environ["VERIFIED_IMAGE"],
           }
 
-          if env.get("LLM_MODEL") != "qwen2.5:3b":
-              raise SystemExit("BLOCKED: Deployment model mismatch")
-
-          image, digest = os.environ["VERIFIED_IMAGE"].split("@")
-
-          if container["image"].split("@")[0].split(":")[0] != image:
-              raise SystemExit("BLOCKED: Gateway image repository mismatch")
+          def check(documents, name, rendered):
+              deployments = [
+                  d for d in documents if d and d.get("kind") == "Deployment"
+                  and d["metadata"]["name"] == name
+              ]
+              if len(deployments) != 1:
+                  raise SystemExit(f"BLOCKED: missing or duplicate deployment {name}")
+              spec = deployments[0]["spec"]["template"]["spec"]
+              containers = [c for c in spec["containers"] if c["name"] == name]
+              if len(containers) != 1:
+                  raise SystemExit(f"BLOCKED: missing or duplicate container {name}")
+              container = containers[0]
+              image = container["image"]
+              repo = refs[name].split("@")[0]
+              if image.split("@")[0].split(":")[0] != repo:
+                  raise SystemExit(f"BLOCKED: wrong source image for {name}")
+              if rendered and image != refs[name]:
+                  raise SystemExit(f"BLOCKED: rendered image mismatch for {name}")
+              env = container.get("env", [])
+              required = {"LLM_MODEL": "qwen2.5:3b"}
+              if name == "agent":
+                  required["AGENT_MODE"] = "hybrid"
+              for key, value in required.items():
+                  if [e.get("value") for e in env if e["name"] == key] != [value]:
+                      raise SystemExit(f"BLOCKED: {key} mismatch for {name}")
 
           data = yaml.safe_load(path.read_text())
-
-          images = [
-              item for item in data.get("images", [])
-              if item["name"] != image
-          ]
-
-          images.append({
-              "name": image,
-              "newName": image,
-              "digest": digest,
-          })
-
+          images = data.get("images", [])
+          for name, ref in refs.items():
+              repo = f"ghcr.io/{owner}/ai381-{name}"
+              if not re.fullmatch(re.escape(repo) + r"@sha256:[0-9a-f]{64}", ref):
+                  raise SystemExit(f"BLOCKED: invalid digest or repository for {name}")
+              check(yaml.safe_load_all((root / f"{name}.yaml").read_text()), name, False)
+              images = [item for item in images if item["name"] != repo]
+              images.append({"name": repo, "newName": repo, "digest": ref.split("@")[1]})
           data["images"] = images
-
-          path.write_text(
-              yaml.safe_dump(data, sort_keys=False),
-              encoding="utf-8",
-          )
-
-          print("Evaluated image digest pinned successfully.")
-          PY
-
-      - name: Verify rendered deployment image
-        run: |
-          set -euo pipefail
-
-          kubectl kustomize deploy/overlays/student3 \
-            > "$RUNNER_TEMP/rendered-overlay.yaml"
-
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          import yaml
-
-          path = Path(os.environ["RUNNER_TEMP"]) / "rendered-overlay.yaml"
-          docs = list(yaml.safe_load_all(path.read_text()))
-
-          images = [
-              container["image"]
-              for doc in docs
-              if doc and doc.get("kind") == "Deployment"
-              and doc["metadata"]["name"] == "llm-gateway"
-              for container in doc["spec"]["template"]["spec"]["containers"]
-              if container["name"] == "llm-gateway"
-          ]
-
-          if images != [os.environ["VERIFIED_IMAGE"]]:
-              raise SystemExit("BLOCKED: Rendered image mismatch")
-
-          print("Rendered deployment image verified.")
+          path.write_text(yaml.safe_dump(data, sort_keys=False))
+          rendered = subprocess.check_output(["kubectl", "kustomize", str(root)], text=True)
+          docs = list(yaml.safe_load_all(rendered))
+          for name in refs:
+              check(docs, name, True)
+          print("Verified rendered Agent and Gateway image digests.")
           PY
 
       - name: Create GitOps promotion branch
@@ -305,14 +304,14 @@ jobs:
           FILE="deploy/overlays/student3/kustomization.yaml"
 
           if git diff --quiet -- "$FILE"; then
-            echo "Overlay already uses the evaluated image."
+            echo "Overlay already uses both evaluated images."
             exit 0
           fi
 
           git fetch origin main
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
 
-          BRANCH="chore/promote-llm-gateway-${GITHUB_SHA}"
+          BRANCH="chore/promote-llm-images-${GITHUB_SHA}"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -321,7 +320,7 @@ jobs:
           git add "$FILE"
           git diff --cached --check
 
-          git commit -m "chore(gitops): promote evaluated gateway ${GITHUB_SHA}"
+          git commit -m "chore(gitops): promote evaluated agent and gateway ${GITHUB_SHA}"
           git push origin "$BRANCH"
 
           echo "Promotion branch created: $BRANCH"
@@ -369,10 +368,30 @@ jobs:
 
           echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
 
+      - name: Build local agent image without publishing
+        id: local-agent-build
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+          docker build \
+            --iidfile "$RUNNER_TEMP/agent-image.id" \
+            -f llm/Dockerfile.agent .
+
+          IMAGE_ID="$(cat "$RUNNER_TEMP/agent-image.id")"
+
+          [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+          docker image inspect "$IMAGE_ID" >/dev/null
+
+          echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"
+
       - name: Run real PR evaluation and regression gate
         id: gate
         env:
           GATEWAY_IMAGE: ${{ steps.local-build.outputs.image_id }}
+          AGENT_IMAGE: ${{ steps.local-agent-build.outputs.image_id }}
         run: bash llm/eval/run_live_ci.sh
 
       - name: Upload PR evaluation evidence

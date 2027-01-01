@@ -3,6 +3,7 @@ set -euo pipefail
 
 : "${GITHUB_SHA:?Missing GitHub SHA}"
 : "${GATEWAY_IMAGE:?Missing gateway image}"
+: "${AGENT_IMAGE:?Missing agent image}"
 : "${RUNNER_TEMP:?Missing runner temporary directory}"
 : "${GITHUB_OUTPUT:?Missing GitHub output}"
 
@@ -20,8 +21,14 @@ BASELINE="docs/part2/evidence/student1/candidate.json"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
     [[ "$GATEWAY_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
     docker image inspect "$GATEWAY_IMAGE" >/dev/null
+    [[ "$AGENT_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
+    docker image inspect "$AGENT_IMAGE" >/dev/null
 else
     [[ "$GATEWAY_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+    [[ "$AGENT_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+    OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+    test "${AGENT_IMAGE%@*}" = "ghcr.io/$OWNER/ai381-agent"
+    test "${GATEWAY_IMAGE%@*}" = "ghcr.io/$OWNER/ai381-llm-gateway"
 fi
 
 OUT=$(mktemp -d "$RUNNER_TEMP/live-gate.XXXXXXXX")
@@ -32,8 +39,12 @@ export EVAL_REPORT="$OUT/eval_report.json"
 echo "evidence_dir=$OUT" >> "$GITHUB_OUTPUT"
 
 cleanup() {
-    if [[ -n "${AGENT_PID:-}" ]]; then
-        kill "$AGENT_PID" 2>/dev/null || true
+    if [[ -n "${AGENT_CONTAINER:-}" ]]; then
+        docker logs "$AGENT_CONTAINER" \
+            > "$RUNNER_TEMP/agent-api.log" 2>&1 || true
+
+        docker rm -f "$AGENT_CONTAINER" \
+            >/dev/null 2>&1 || true
     fi
 
     if [[ -n "${ML_PID:-}" ]]; then
@@ -100,6 +111,7 @@ echo "Model digest verified"
 
 if [[ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]]; then
     docker pull "$GATEWAY_IMAGE"
+    docker pull "$AGENT_IMAGE"
 fi
 
 docker run -d \
@@ -118,16 +130,32 @@ python -m uvicorn src.app.main:app \
 
 ML_PID=$!
 
-export AGENT_MODE=hybrid
-export CHURN_API_URL=http://127.0.0.1:8000
-export LLM_BASE_URL=http://127.0.0.1:8001/v1
+echo "Starting evaluated agent container"
 
-python -m uvicorn llm.api:app \
+AGENT_CONTAINER=$(docker run -d \
+    --name ai381-ci-agent \
+    --network host \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    -e AGENT_MODE=hybrid \
+    -e LLM_MODEL="$LLM_MODEL" \
+    -e CHURN_API_URL=http://127.0.0.1:8000 \
+    -e LLM_BASE_URL=http://127.0.0.1:8001/v1 \
+    -e AGENT_PREDICTION_DIAGNOSTICS="${AGENT_PREDICTION_DIAGNOSTICS:-0}" \
+    "$AGENT_IMAGE" \
+    python -m uvicorn llm.api:app \
     --host 127.0.0.1 --port 8002 \
-    --no-access-log \
-    > "$RUNNER_TEMP/agent-api.log" 2>&1 &
+    --workers 1 --log-level info --no-access-log)
 
-AGENT_PID=$!
+EXPECTED_AGENT_ID=$(docker image inspect \
+    --format '{{.Id}}' "$AGENT_IMAGE")
+
+RUNNING_AGENT_ID=$(docker inspect \
+    --format '{{.Image}}' "$AGENT_CONTAINER")
+
+test "$EXPECTED_AGENT_ID" = "$RUNNING_AGENT_ID"
+
+echo "Agent container image identity verified"
 
 wait_for_service http://127.0.0.1:8000/health
 wait_for_service http://127.0.0.1:8001/health
@@ -164,6 +192,7 @@ test -s "$EVAL_REPORT"
 python -m llm.eval.verify_promotion
 
 echo "verified_image=$GATEWAY_IMAGE" >> "$GITHUB_OUTPUT"
+echo "verified_agent_image=$AGENT_IMAGE" >> "$GITHUB_OUTPUT"
 echo "verified_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 echo "verified_model_digest=$MODEL_DIGEST" >> "$GITHUB_OUTPUT"
 
