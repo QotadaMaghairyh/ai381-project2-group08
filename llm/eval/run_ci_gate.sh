@@ -8,7 +8,6 @@ CHAT_URL="${CHAT_URL:-http://localhost:8002/chat}"
 PREDICT_URL="${PREDICT_URL:-http://localhost:8000/predict}"
 MIN_PASS_RATE="${MIN_PASS_RATE:-0.90}"
 GATE_RECEIPT="${GATE_RECEIPT:-artifacts/ci_gate_receipt.json}"
-MEASUREMENTS_FILE="${MEASUREMENTS_FILE:-docs/part2/evidence/student1/regression-gate/measurements.json}"
 
 if [[ ! -s "$BASELINE" ]]; then
     echo "ERROR: Real baseline report is missing."
@@ -96,7 +95,6 @@ REPORT_PATH="$OUTPUT" \
 GATE_RECEIPT="$GATE_RECEIPT" \
 EXPECTED_SHA="${GITHUB_SHA:-${GIT_SHA:-}}" \
 MODEL_DIGEST_ENV="${MODEL_DIGEST:-}" \
-MEASUREMENTS_FILE="$MEASUREMENTS_FILE" \
 python - <<'PY'
 import hashlib
 import json
@@ -106,7 +104,6 @@ from pathlib import Path
 
 report_path = Path(os.environ["REPORT_PATH"])
 receipt_path = Path(os.environ["GATE_RECEIPT"])
-measurements_path = Path(os.environ.get("MEASUREMENTS_FILE") or "")
 
 if not report_path.is_file() or report_path.stat().st_size == 0:
     raise SystemExit("ERROR: Evaluation report missing when writing gate receipt.")
@@ -129,7 +126,11 @@ if not expected_sha:
     except Exception as exc:
         raise SystemExit(f"ERROR: Unable to resolve expected commit SHA: {exc}") from exc
 
-if not (expected_sha.startswith(commit_sha) or commit_sha.startswith(expected_sha)):
+if len(commit_sha) != 40 or not all(c in "0123456789abcdef" for c in commit_sha):
+    raise SystemExit("ERROR: git_commit_sha must be a full 40-character SHA.")
+if len(expected_sha) != 40 or not all(c in "0123456789abcdef" for c in expected_sha):
+    raise SystemExit("ERROR: expected commit SHA must be a full 40-character SHA.")
+if commit_sha != expected_sha:
     raise SystemExit(
         f"ERROR: Gate commit SHA mismatch (report={commit_sha}, expected={expected_sha})."
     )
@@ -148,16 +149,8 @@ model_digest = (
     or ""
 ).strip()
 
-if not model_digest and measurements_path.is_file():
-    try:
-        measurements = json.loads(measurements_path.read_text(encoding="utf-8"))
-        if isinstance(measurements, dict):
-            model_digest = (measurements.get("digest") or "").strip()
-    except Exception as exc:
-        raise SystemExit(f"ERROR: Unable to read model_digest from measurements: {exc}") from exc
-
 if not model_digest:
-    raise SystemExit("ERROR: model_digest missing from report, runtime, and measurements.")
+    raise SystemExit("ERROR: model_digest missing from evaluation report and runtime.")
 
 receipt = {
     "passed": True,
