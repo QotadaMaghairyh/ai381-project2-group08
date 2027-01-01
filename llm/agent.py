@@ -342,6 +342,8 @@ def predict_churn(
     with _operation(_run, "predict_churn") if _run else nullcontext({}) as attrs:
         try:
             post = client.post if client is not None else httpx.post
+            if _run is not None:
+                _run.tool_attempts += 1
             response = post(url, json=payload, timeout=5.0, follow_redirects=False)
             if response.status_code != 200:
                 raise PredictionError(
@@ -481,6 +483,12 @@ class _Run:
     route: str = "unrouted"
     operation: str | None = None
     usage: dict[str, int] | None = None
+    validation: str | None = None
+    proposal: str = "not_parsed"
+    decision: str = "not_requested"
+    execution: str = "not_attempted"
+    tool_attempts: int = 0
+    tool_count: int = 0
 
 
 def _error_code(exc: Exception) -> str:
@@ -531,6 +539,15 @@ def _operation(run: _Run, name: str, *, model: str | None = None):
                 record["attributes"]["route"] = run.route
                 if run.mode:
                     record["attributes"]["mode"] = run.mode
+                if run.validation is not None:
+                    extra.update(
+                        validation=run.validation,
+                        proposal=run.proposal,
+                        decision=run.decision,
+                        execution=run.execution,
+                        tool_attempts=run.tool_attempts,
+                        tool_count=run.tool_count,
+                    )
             if name == "llm" and run.usage:
                 extra.update(run.usage)
             stack.close()  # Student 3's span finalizes duration on exit.
@@ -725,21 +742,37 @@ def _predict_request(question: str, lang: str, client, model, run: _Run) -> dict
     evidence = extract_customer_fields(question)
     check = validate_customer_fields(evidence)
     if check.arguments is None:
+        run.validation = "validation_failed"
         run.route = "invalid" if check.invalid else "clarification"
         return format_validation(check, lang)
+    run.validation = "valid"
     if run.mode == "hybrid":
         run.operation = "tool_proposal"
+        run.decision = "unavailable"
         with _complete(
             client, model, run, _ACTION_PROMPT, {"question": question}
         ) as content:
-            if not _authorize(content, evidence):
+            try:
+                authorized = _authorize(content, evidence)
+            except AgentError as exc:
+                if exc.code == "unverified_tool_arguments":
+                    run.proposal = "unverified_arguments"
+                else:
+                    run.proposal = "invalid_proposal"
+                run.decision = "rejected"
+                raise
+            run.proposal = "valid"
+            run.decision = "authorized" if authorized else "clarify"
+            if not authorized:
                 run.route = "clarification"
                 return format_validation(ValidationResult(ambiguous=True), lang)
     try:
         result = predict_churn(check.arguments, client=client, _run=run)
     except PredictionError as exc:
+        run.execution = "execution_failed"
         code = str(exc)
         raise AgentError(code, 503 if code in UNAVAILABLE_CODES else 502) from None
+    run.execution = "succeeded"
     return format_prediction(check.arguments, result, lang)
 
 
@@ -892,4 +925,6 @@ def answer(question: str, client=None, model=None) -> dict:
             or _sensitive(serialized)
         ):
             raise AgentError("unsafe_response")
+        if run.validation is not None:
+            run.tool_count = len(reply["tool_calls"])
         return reply
