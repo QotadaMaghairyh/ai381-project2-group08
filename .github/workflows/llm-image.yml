@@ -373,7 +373,23 @@ jobs:
         id: gate
         env:
           GATEWAY_IMAGE: ${{ steps.local-build.outputs.image_id }}
+          AGENT_PREDICTION_DIAGNOSTICS: ${{ github.event.pull_request.number == 12 && '1' || '0' }}
+          WEB_CONCURRENCY: "1"
         run: bash llm/eval/run_live_ci.sh
+
+      - name: Collect sanitized prediction diagnostics
+        if: always() && github.event.pull_request.number == 12
+        shell: bash
+        run: bash llm/eval/collect_diagnostics.sh
+
+      - name: Upload sanitized prediction diagnostics
+        if: always() && github.event.pull_request.number == 12
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-decisions.jsonl
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload PR evaluation evidence
         if: always() && steps.gate.outputs.evidence_dir != ''
