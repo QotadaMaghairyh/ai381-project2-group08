@@ -145,3 +145,8 @@ See [architecture](ARCHITECTURE.md) for component boundaries and the
 - **Score & Tokens:** 30/30 (12 LLM requests), 1850 Prompt + 338 Completion = 2188 Total Tokens.
 - **Cold vs. Eval Latency (CPU):** Cold load ~108s; eval + Regression Gate after load 62.29s (prior run: 54s).
 - **FinOps:** $0 API fees. Local RTX 3050 cold load (~5.37s) vs Codespaces CPU (~108s).
+
+### Estimated Unit Costs & Warm Loading Alignment
+- **API / Inference Cost (Ollama self-hosted):** $0.00 per request / $0.00 per 1M output tokens (self-hosted local/Codespaces; infrastructure cost tracked separately).
+- **Reference Cloud/Worker Basis (from prior eval 1850 prompt + 338 completion = 2188 tokens):** Compute-amortized estimates depend on instance rate & concurrency; document exact $/hr basis in table.
+- **Warm Loading (`/api/chat`):** Average 6.765ms.
