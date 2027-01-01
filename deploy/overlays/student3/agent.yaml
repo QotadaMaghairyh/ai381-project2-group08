@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: agent
-          image: ghcr.io/qotadamaghairyh/ai381-agent:sha-REPLACE_ME
+          image: ghcr.io/qotadamaghairyh/ai381-agent:sha-<SHA_HEX>
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8002
