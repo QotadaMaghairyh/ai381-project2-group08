@@ -7,6 +7,10 @@ An empty retrieval is a successful search. LLM usage is gateway-reported, so do
 not sum these token counters with the gateway's own view of the same traffic.
 """
 
+import json
+import logging
+import os
+from contextlib import suppress
 from contextvars import ContextVar
 from queue import Queue
 from threading import Lock, Thread
@@ -14,6 +18,9 @@ from threading import Lock, Thread
 from prometheus_client import CollectorRegistry, Counter, Histogram
 
 from llm import telemetry
+
+
+_diagnostics = logging.getLogger("uvicorn.error.agent_prediction")
 
 
 class AgentMetrics:
@@ -25,6 +32,11 @@ class AgentMetrics:
 
         self.requests = counter(
             "requests_total", "Completed POST /chat requests.", ("status",)
+        )
+        self.decisions = counter(
+            "prediction_decisions_total",
+            "Hybrid authorization outcomes for validated prediction requests.",
+            ("decision",),
         )
         self.duration = Histogram(
             "agent_request_duration_seconds",
@@ -79,6 +91,10 @@ class AgentMetrics:
 
     def observe(self, record: dict) -> None:
         name = record["span"]
+        if name == "agent":
+            decision = record["attributes"].get("decision")
+            if decision in ("authorized", "clarify", "rejected", "unavailable"):
+                self.decisions.labels(decision).inc()
         if name in self.operations:
             status = "success" if record["status"] == "ok" else "error"
             self.operations[name].labels(status).inc()
@@ -147,6 +163,20 @@ _exports = _Exports()
 
 def publish(record: dict) -> None:
     """Observe one completed agent-side span. Only enqueue when configured."""
+    if (
+        record["span"] == "agent"
+        and "validation" in record["attributes"]
+        and os.getenv("AGENT_PREDICTION_DIAGNOSTICS") == "1"
+    ):
+        # Never serialize the whole span. The trace ID stays out of metric labels.
+        with suppress(Exception):
+            fields = (
+                "mode", "route", "validation", "proposal", "decision",
+                "execution", "tool_attempts", "tool_count",
+            )
+            event = {key: record["attributes"][key] for key in fields}
+            event["trace_id"] = record["trace_id"]
+            _diagnostics.info("agent_prediction %s", json.dumps(event))
     metrics = current.get()
     failures = metrics.failures if metrics is not None else None
     if metrics is not None:
