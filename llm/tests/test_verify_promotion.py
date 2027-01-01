@@ -123,3 +123,87 @@ def test_regression_blocked_even_with_updated_hash(evidence):
 
     with pytest.raises(ValueError, match="Regression gate"):
         verify(receipt, report, sha, APPROVED_MODEL_DIGEST)
+
+
+@pytest.fixture
+def mlflow_receipt(evidence, monkeypatch):
+    receipt, report, sha = evidence
+
+    data = json.loads(receipt.read_text())
+    data["report_path"] = str(report)
+    receipt.write_text(json.dumps(data))
+
+    monkeypatch.setenv(
+        "DEPLOY_MODEL_DIGEST", APPROVED_MODEL_DIGEST
+    )
+
+    return receipt, report, sha
+
+
+def test_mlflow_valid_receipt(mlflow_receipt):
+    from scripts.promote import verify_gate_receipt
+
+    receipt, report, sha = mlflow_receipt
+    data = json.loads(receipt.read_text())
+
+    result = verify_gate_receipt(
+        receipt, sha, data["golden_dataset_hash"]
+    )
+
+    assert result["passed"] is True
+    assert result["model_digest"] == APPROVED_MODEL_DIGEST
+
+
+@pytest.mark.parametrize("field,value", [
+    ("model_digest", None),
+    ("model_digest", ""),
+    ("model_digest", "a" * 64),
+    ("model_digest", "invalid"),
+    ("git_commit_sha", "7437435"),
+    ("expected_commit_sha", "7437435"),
+    ("expected_commit_sha", ""),
+    ("git_commit_sha", "b" * 40),
+    ("report_sha256", "c" * 64),
+    ("golden_dataset_hash", "d" * 64),
+    ("passed", False),
+    ("exit_code", 1),
+])
+def test_mlflow_invalid_receipt_blocked(
+    mlflow_receipt, field, value
+):
+    from scripts.promote import verify_gate_receipt
+
+    receipt, report, sha = mlflow_receipt
+
+    data = json.loads(receipt.read_text())
+    golden = data["golden_dataset_hash"]
+
+    data[field] = value
+    receipt.write_text(json.dumps(data))
+
+    with pytest.raises(RuntimeError, match="BLOCKED"):
+        verify_gate_receipt(receipt, sha, golden)
+
+
+def test_mlflow_missing_deployment_digest(
+    mlflow_receipt, monkeypatch
+):
+    from scripts.promote import verify_gate_receipt
+
+    receipt, report, sha = mlflow_receipt
+    monkeypatch.delenv("DEPLOY_MODEL_DIGEST")
+
+    with pytest.raises(RuntimeError, match="BLOCKED"):
+        verify_gate_receipt(receipt, sha, None)
+
+
+def test_mlflow_wrong_deployment_digest(
+    mlflow_receipt, monkeypatch
+):
+    from scripts.promote import verify_gate_receipt
+
+    receipt, report, sha = mlflow_receipt
+    monkeypatch.setenv("DEPLOY_MODEL_DIGEST", "f" * 64)
+
+    with pytest.raises(RuntimeError, match="BLOCKED"):
+        verify_gate_receipt(receipt, sha, None)

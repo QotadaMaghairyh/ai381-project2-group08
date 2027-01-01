@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -45,11 +46,12 @@ def _resolve_expected_commit_sha(explicit_sha: str | None) -> str:
 
 
 def _sha_matches(actual: str, expected: str) -> bool:
-    a = (actual or "").strip().lower()
-    e = (expected or "").strip().lower()
-    if not a or not e:
-        return False
-    return a == e or a.startswith(e) or e.startswith(a)
+    return (
+        isinstance(actual, str)
+        and isinstance(expected, str)
+        and re.fullmatch(r"[0-9a-f]{40}", actual) is not None
+        and actual == expected
+    )
 
 
 def verify_gate_receipt(
@@ -90,7 +92,7 @@ def verify_gate_receipt(
         raise RuntimeError(f"BLOCKED: commit SHA mismatch (receipt={receipt_sha}, expected={expected_sha}).")
 
     receipt_expected_sha = (receipt.get("expected_commit_sha") or "").strip().lower()
-    if receipt_expected_sha and not _sha_matches(receipt_expected_sha, expected_sha):
+    if not _sha_matches(receipt_expected_sha, expected_sha):
         raise RuntimeError(
             f"BLOCKED: receipt expected_commit_sha mismatch ({receipt_expected_sha} != {expected_sha})."
         )
@@ -104,6 +106,34 @@ def verify_gate_receipt(
         raise RuntimeError(
             f"BLOCKED: golden_dataset_hash mismatch (receipt={golden_hash}, expected={expected_golden})."
         )
+
+    model_digest = receipt.get("model_digest")
+    expected_digest = os.getenv("DEPLOY_MODEL_DIGEST", "")
+
+    if not isinstance(model_digest, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", model_digest
+    ):
+        raise RuntimeError("BLOCKED: Missing or invalid model digest.")
+
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+        raise RuntimeError("BLOCKED: Missing or invalid deployment digest.")
+
+    if model_digest != expected_digest:
+        raise RuntimeError("BLOCKED: Model digest mismatch.")
+
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        metadata = report["metadata"]
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid metadata")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError("BLOCKED: Invalid report metadata.") from exc
+
+    if not _sha_matches(metadata.get("git_commit_sha"), expected_sha):
+        raise RuntimeError("BLOCKED: Report commit SHA mismatch.")
+
+    if metadata.get("golden_dataset_hash") != golden_hash:
+        raise RuntimeError("BLOCKED: Report dataset hash mismatch.")
 
     return receipt
 
@@ -157,6 +187,7 @@ def promote(candidate: dict, gate_receipt: dict) -> None:
         "gate_report_sha256": gate_receipt["report_sha256"],
         "golden_dataset_hash": gate_receipt["golden_dataset_hash"],
         "gate_llm_model": gate_receipt.get("llm_model", ""),
+        "gate_model_digest": gate_receipt["model_digest"],
     }
     (ARTIFACTS / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
     CHAMPION_FILE.write_text(json.dumps(meta, indent=2) + "\n")
