@@ -1,0 +1,4 @@
+source "$HOME/.local/share/ai381-group08/venv/bin/activate"
+export PYTHONDONTWRITEBYTECODE=1
+export EVIDENCE_DIR=/workspaces/ai381-student1-evidence/phase1.13/run-EsLGPDM7
+APPROVED_SOURCES=llm/docs/approved_sources.json LLM_MODEL=qwen2.5:3b RUNTIME_CONFIG=docs/part2/evidence/student1/runtime.json CHAT_URL=http://127.0.0.1:8002/chat PREDICT_URL=http://127.0.0.1:8000/predict MIN_PASS_RATE=0.90 bash llm/eval/run_ci_gate.sh docs/part2/evidence/student1/candidate.json "$EVIDENCE_DIR/independent-evaluation.json"

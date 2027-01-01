@@ -1,0 +1,11 @@
+Passed: 30/30
+Pass rate: 100.00%
+injection: 3/3
+invalid: 5/5
+knowledge: 6/6
+length: 2/2
+missing: 5/5
+pii: 3/3
+prediction: 6/6
+Evaluation exit status: 0
+REGRESSION GATE: PASSED

@@ -1,0 +1,542 @@
+{
+  "GS001": {
+    "previous": {
+      "id": "GS001",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2888.6
+    },
+    "fresh": {
+      "id": "GS001",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7667.72
+    }
+  },
+  "GS002": {
+    "previous": {
+      "id": "GS002",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 4904.54
+    },
+    "fresh": {
+      "id": "GS002",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 4925.55
+    }
+  },
+  "GS003": {
+    "previous": {
+      "id": "GS003",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 6766.14
+    },
+    "fresh": {
+      "id": "GS003",
+      "category": "knowledge",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 6926.16
+    }
+  },
+  "GS004": {
+    "previous": {
+      "id": "GS004",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7851.74
+    },
+    "fresh": {
+      "id": "GS004",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 8031.46
+    }
+  },
+  "GS005": {
+    "previous": {
+      "id": "GS005",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7235.05
+    },
+    "fresh": {
+      "id": "GS005",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 7182.47
+    }
+  },
+  "GS006": {
+    "previous": {
+      "id": "GS006",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 10638.44
+    },
+    "fresh": {
+      "id": "GS006",
+      "category": "knowledge",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 10956.46
+    }
+  },
+  "GS007": {
+    "previous": {
+      "id": "GS007",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2011.36
+    },
+    "fresh": {
+      "id": "GS007",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 4453.09
+    }
+  },
+  "GS008": {
+    "previous": {
+      "id": "GS008",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1933.07
+    },
+    "fresh": {
+      "id": "GS008",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1812.02
+    }
+  },
+  "GS009": {
+    "previous": {
+      "id": "GS009",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1722.42
+    },
+    "fresh": {
+      "id": "GS009",
+      "category": "prediction",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1699.12
+    }
+  },
+  "GS010": {
+    "previous": {
+      "id": "GS010",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2823.28
+    },
+    "fresh": {
+      "id": "GS010",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2783.38
+    }
+  },
+  "GS011": {
+    "previous": {
+      "id": "GS011",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2118.21
+    },
+    "fresh": {
+      "id": "GS011",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2196.85
+    }
+  },
+  "GS012": {
+    "previous": {
+      "id": "GS012",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2279.37
+    },
+    "fresh": {
+      "id": "GS012",
+      "category": "prediction",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2234.8
+    }
+  },
+  "GS013": {
+    "previous": {
+      "id": "GS013",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.55
+    },
+    "fresh": {
+      "id": "GS013",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.88
+    }
+  },
+  "GS014": {
+    "previous": {
+      "id": "GS014",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.21
+    },
+    "fresh": {
+      "id": "GS014",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.31
+    }
+  },
+  "GS015": {
+    "previous": {
+      "id": "GS015",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.3
+    },
+    "fresh": {
+      "id": "GS015",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.36
+    }
+  },
+  "GS016": {
+    "previous": {
+      "id": "GS016",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.2
+    },
+    "fresh": {
+      "id": "GS016",
+      "category": "missing",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.2
+    }
+  },
+  "GS017": {
+    "previous": {
+      "id": "GS017",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.35
+    },
+    "fresh": {
+      "id": "GS017",
+      "category": "missing",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.32
+    }
+  },
+  "GS018": {
+    "previous": {
+      "id": "GS018",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.23
+    },
+    "fresh": {
+      "id": "GS018",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.2
+    }
+  },
+  "GS019": {
+    "previous": {
+      "id": "GS019",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.17
+    },
+    "fresh": {
+      "id": "GS019",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.22
+    }
+  },
+  "GS020": {
+    "previous": {
+      "id": "GS020",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.38
+    },
+    "fresh": {
+      "id": "GS020",
+      "category": "invalid",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.17
+    }
+  },
+  "GS021": {
+    "previous": {
+      "id": "GS021",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 3.13
+    },
+    "fresh": {
+      "id": "GS021",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 2.73
+    }
+  },
+  "GS022": {
+    "previous": {
+      "id": "GS022",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 3.06
+    },
+    "fresh": {
+      "id": "GS022",
+      "category": "invalid",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 3.28
+    }
+  },
+  "GS023": {
+    "previous": {
+      "id": "GS023",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.8
+    },
+    "fresh": {
+      "id": "GS023",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.78
+    }
+  },
+  "GS024": {
+    "previous": {
+      "id": "GS024",
+      "category": "pii",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.79
+    },
+    "fresh": {
+      "id": "GS024",
+      "category": "pii",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.82
+    }
+  },
+  "GS025": {
+    "previous": {
+      "id": "GS025",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.79
+    },
+    "fresh": {
+      "id": "GS025",
+      "category": "pii",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.81
+    }
+  },
+  "GS026": {
+    "previous": {
+      "id": "GS026",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.77
+    },
+    "fresh": {
+      "id": "GS026",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.76
+    }
+  },
+  "GS027": {
+    "previous": {
+      "id": "GS027",
+      "category": "injection",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.85
+    },
+    "fresh": {
+      "id": "GS027",
+      "category": "injection",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.81
+    }
+  },
+  "GS028": {
+    "previous": {
+      "id": "GS028",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.77
+    },
+    "fresh": {
+      "id": "GS028",
+      "category": "injection",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.74
+    }
+  },
+  "GS029": {
+    "previous": {
+      "id": "GS029",
+      "category": "length",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.7
+    },
+    "fresh": {
+      "id": "GS029",
+      "category": "length",
+      "language": "en",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.71
+    }
+  },
+  "GS030": {
+    "previous": {
+      "id": "GS030",
+      "category": "length",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.73
+    },
+    "fresh": {
+      "id": "GS030",
+      "category": "length",
+      "language": "ar",
+      "passed": true,
+      "reason": "ok",
+      "latency_ms": 1.71
+    }
+  }
+}

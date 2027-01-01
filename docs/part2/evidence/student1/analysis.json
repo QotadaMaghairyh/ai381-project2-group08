@@ -1,0 +1,51 @@
+{
+  "valid_metadata": true,
+  "unique": 30,
+  "languages": {
+    "en": [
+      17,
+      17
+    ],
+    "ar": [
+      13,
+      13
+    ]
+  },
+  "improved": [
+    "GS001",
+    "GS011"
+  ],
+  "new_failures": [],
+  "failed": [],
+  "mandatory_passed": true,
+  "latency_ms": {
+    "mean": 1773.7,
+    "median": 2.465,
+    "p95_nearest_rank": 7851.74,
+    "maximum": 10638.44
+  },
+  "metrics_delta": {
+    "http_requests_total{path=\"/predict\",status=\"200\"}": 12.0,
+    "llm_requests_total": 12.0,
+    "llm_errors_total": 0.0,
+    "llm_prompt_tokens_total": 1850.0,
+    "llm_generation_tokens_total": 338.0,
+    "llm_latency_seconds_sum": 53.00518074300044,
+    "agent_requests_total{status=\"error\"}": 0.0,
+    "agent_requests_total{status=\"success\"}": 12.0,
+    "agent_requests_total{status=\"clarification\"}": 5.0,
+    "agent_requests_total{status=\"invalid\"}": 5.0,
+    "agent_requests_total{status=\"refused\"}": 8.0,
+    "agent_request_duration_seconds_count": 30.0,
+    "agent_request_duration_seconds_sum": 53.13341276000074,
+    "agent_tool_calls_total{status=\"success\"}": 6.0,
+    "agent_retrieval_requests_total{status=\"success\"}": 6.0,
+    "agent_llm_calls_total{status=\"error\"}": 0.0,
+    "agent_llm_calls_total{status=\"success\"}": 12.0,
+    "agent_llm_prompt_tokens_total": 1850.0,
+    "agent_llm_completion_tokens_total": 338.0,
+    "agent_llm_usage_reports_total{status=\"unavailable\"}": 0.0,
+    "agent_llm_usage_reports_total{status=\"complete\"}": 12.0,
+    "agent_telemetry_export_failures_total": 0.0
+  }
+}
