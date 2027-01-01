@@ -8,6 +8,7 @@ CHAT_URL="${CHAT_URL:-http://localhost:8002/chat}"
 PREDICT_URL="${PREDICT_URL:-http://localhost:8000/predict}"
 MIN_PASS_RATE="${MIN_PASS_RATE:-0.90}"
 GATE_RECEIPT="${GATE_RECEIPT:-artifacts/ci_gate_receipt.json}"
+MEASUREMENTS_FILE="${MEASUREMENTS_FILE:-docs/part2/evidence/student1/regression-gate/measurements.json}"
 
 if [[ ! -s "$BASELINE" ]]; then
     echo "ERROR: Real baseline report is missing."
@@ -94,6 +95,8 @@ mkdir -p "$(dirname "$GATE_RECEIPT")"
 REPORT_PATH="$OUTPUT" \
 GATE_RECEIPT="$GATE_RECEIPT" \
 EXPECTED_SHA="${GITHUB_SHA:-${GIT_SHA:-}}" \
+MODEL_DIGEST_ENV="${MODEL_DIGEST:-}" \
+MEASUREMENTS_FILE="$MEASUREMENTS_FILE" \
 python - <<'PY'
 import hashlib
 import json
@@ -103,6 +106,7 @@ from pathlib import Path
 
 report_path = Path(os.environ["REPORT_PATH"])
 receipt_path = Path(os.environ["GATE_RECEIPT"])
+measurements_path = Path(os.environ.get("MEASUREMENTS_FILE") or "")
 
 if not report_path.is_file() or report_path.stat().st_size == 0:
     raise SystemExit("ERROR: Evaluation report missing when writing gate receipt.")
@@ -137,6 +141,24 @@ llm_model = (meta.get("llm_model") or "").strip()
 if not golden_hash or not llm_model:
     raise SystemExit("ERROR: Required reproducibility metadata missing from report.")
 
+model_digest = (
+    meta.get("model_digest")
+    or report.get("model_digest")
+    or os.environ.get("MODEL_DIGEST_ENV")
+    or ""
+).strip()
+
+if not model_digest and measurements_path.is_file():
+    try:
+        measurements = json.loads(measurements_path.read_text(encoding="utf-8"))
+        if isinstance(measurements, dict):
+            model_digest = (measurements.get("digest") or "").strip()
+    except Exception as exc:
+        raise SystemExit(f"ERROR: Unable to read model_digest from measurements: {exc}") from exc
+
+if not model_digest:
+    raise SystemExit("ERROR: model_digest missing from report, runtime, and measurements.")
+
 receipt = {
     "passed": True,
     "exit_code": 0,
@@ -147,6 +169,7 @@ receipt = {
     "golden_dataset_hash": golden_hash,
     "approved_sources_hash": approved_hash,
     "llm_model": llm_model,
+    "model_digest": model_digest,
 }
 
 receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
