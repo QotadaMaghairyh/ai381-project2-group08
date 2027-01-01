@@ -15,6 +15,17 @@ on:
       - "Dockerfile.llm"
       - ".github/workflows/llm-image.yml"
   workflow_dispatch:
+    inputs:
+      promote_tag:
+        description: "GHCR image tag to promote into deploy/overlays/student3 (e.g. sha-4128edb4128e)"
+        required: false
+        type: string
+        default: ""
+      eval_gate_passed:
+        description: "Set to true only after Student 2 30 Golden Cases regression gate passes"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -61,3 +72,43 @@ jobs:
           tags: |
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:sha-${{ steps.meta.outputs.sha_short }}
             ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway:${{ github.sha }}
+
+  promote-overlay:
+    name: Gate & Promote Overlay Tag
+    needs: [validate]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_tag != ''
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Enforce Evaluation Gate
+        env:
+          EVAL_GATE_PASSED: ${{ inputs.eval_gate_passed }}
+        run: |
+          if [ "$EVAL_GATE_PASSED" != "true" ]; then
+            echo "Blocked: eval_gate_passed is not true. Refusing to promote ${{ inputs.promote_tag }}."
+            exit 1
+          fi
+      - name: Normalize owner lowercase
+        id: owner
+        run: echo "lc=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Setup Kustomize
+        uses: imranismail/setup-kustomize@v2
+      - name: Update student3 overlay image tag
+        working-directory: deploy/overlays/student3
+        run: |
+          IMAGE_NAME="ghcr.io/${{ steps.owner.outputs.lc }}/ai381-llm-gateway"
+          kustomize edit set image "${IMAGE_NAME}=${IMAGE_NAME}:${{ inputs.promote_tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Overlay already at ${{ inputs.promote_tag }}"
+          else
+            git checkout -b "chore/promote-llm-gateway-${{ inputs.promote_tag }}"
+            git add kustomization.yaml
+            git commit -m "chore(gitops): promote llm-gateway to ${{ inputs.promote_tag }}"
+            git push -u origin "chore/promote-llm-gateway-${{ inputs.promote_tag }}"
+          fi
