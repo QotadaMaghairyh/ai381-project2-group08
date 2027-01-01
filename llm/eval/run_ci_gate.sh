@@ -9,6 +9,25 @@ PREDICT_URL="${PREDICT_URL:-http://localhost:8000/predict}"
 MIN_PASS_RATE="${MIN_PASS_RATE:-0.90}"
 GATE_RECEIPT="${GATE_RECEIPT:-artifacts/ci_gate_receipt.json}"
 
+for protected in "$BASELINE" "$OUTPUT" "${APPROVED_SOURCES:-}" "${RUNTIME_CONFIG:-}"; do
+    if [[ -n "$protected" ]] && [[ "$(realpath -m -- "$GATE_RECEIPT")" == "$(realpath -m -- "$protected")" ]]; then
+        echo "ERROR: Receipt must be separate from evaluation files."
+        exit 1
+    fi
+done
+
+rm -f -- "$GATE_RECEIPT"
+
+cleanup_failed_receipt() {
+    local status=$?
+    if [[ "$status" -ne 0 ]]; then
+        rm -f -- "$GATE_RECEIPT"
+    fi
+}
+
+trap cleanup_failed_receipt EXIT
+
+
 if [[ ! -s "$BASELINE" ]]; then
     echo "ERROR: Real baseline report is missing."
     exit 1
@@ -64,7 +83,7 @@ sys.exit(0 if valid else 1)
     exit 1
 fi
 
-rm -f -- "$OUTPUT" "$GATE_RECEIPT"
+rm -f -- "$OUTPUT"
 
 eval_status=0
 

@@ -246,3 +246,40 @@ def test_runner_protects_runtime_config(reports, tmp_path):
 
     assert result.returncode != 0
     assert json.loads(runtime.read_text()) == {"temperature": 0}
+
+
+def test_stale_receipt_removed_on_missing_baseline(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+    baseline.unlink()
+
+    result = run_gate(baseline, candidate, tmp_path, report, 0)
+
+    assert result.returncode != 0
+    assert not receipt.exists()
+
+
+def test_stale_receipt_removed_on_execution_failure(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+
+    result = run_gate(baseline, candidate, tmp_path, report, 2)
+
+    assert result.returncode != 0
+    assert not receipt.exists()
+
+
+def test_stale_receipt_removed_on_regression(reports, tmp_path):
+    baseline, candidate, report = reports
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text('{"passed": true}')
+
+    report["results"][0]["passed"] = False
+    report["results"][0]["reason"] = "keyword_mismatch"
+
+    result = run_gate(baseline, candidate, tmp_path, report, 1)
+
+    assert result.returncode != 0
+    assert not receipt.exists()
