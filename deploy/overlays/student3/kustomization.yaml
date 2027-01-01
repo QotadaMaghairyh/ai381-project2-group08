@@ -3,3 +3,5 @@ kind: Kustomization
 namespace: churn-assistant
 resources:
   - llm-gateway.yaml
+  - agent.yaml
+  - ollama.yaml
