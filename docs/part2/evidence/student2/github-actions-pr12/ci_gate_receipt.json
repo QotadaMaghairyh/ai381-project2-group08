@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "exit_code": 0,
+  "report_path": "/home/runner/work/_temp/live-gate.gnZ2AsR1/eval_report.json",
+  "report_sha256": "7648f79ebb1d50f5a91a00b86d2320e0f507d48a415ea4169559a67188a87d73",
+  "git_commit_sha": "8bde4ddf86de582b20caf8bc762895107bdd23fb",
+  "expected_commit_sha": "8bde4ddf86de582b20caf8bc762895107bdd23fb",
+  "golden_dataset_hash": "3373160ef9a087178b43a65db8b73725181697e94372b61186f9abf71095ca93",
+  "approved_sources_hash": "f161a8c0bacb58c0ffbff7bfe860a6dd4eae3349c2bc753a77b785cc5896d517",
+  "llm_model": "qwen2.5:3b",
+  "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+}
