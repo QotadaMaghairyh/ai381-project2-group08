@@ -465,3 +465,108 @@ def test_unknown_failure_is_sanitized(config):
     assert [r["span"] for r in records] == ["llm", "agent"]
     assert all(r["attributes"]["error_code"] == "internal_error" for r in records)
     assert "private" not in json.dumps(records)
+
+
+def prediction_events(caplog):
+    return [
+        json.loads(record.getMessage().removeprefix("agent_prediction "))
+        for record in caplog.records
+        if record.name == "uvicorn.error.agent_prediction"
+    ]
+
+
+@pytest.mark.parametrize(
+    "scenario,decision,proposal,execution,http_status,attempts",
+    [
+        ("ok", "authorized", "valid", "succeeded", 200, 1),
+        ("veto", "clarify", "valid", "not_attempted", 200, 0),
+        ("malformed", "rejected", "invalid_proposal", "not_attempted", 502, 0),
+        ("conflict", "rejected", "unverified_arguments", "not_attempted", 502, 0),
+        ("gateway", "unavailable", "not_parsed", "not_attempted", 503, 0),
+        ("ml", "authorized", "valid", "execution_failed", 502, 1),
+    ],
+)
+def test_prediction_decision_event(
+    config, monkeypatch, caplog, scenario, decision, proposal, execution, http_status, attempts
+):
+    monkeypatch.setenv("AGENT_PREDICTION_DIAGNOSTICS", "1")
+    caplog.set_level("INFO", logger="uvicorn.error.agent_prediction")
+    paths = []
+
+    def respond(request):
+        paths.append(request.url.path)
+        if scenario == "veto":
+            return completion('{"action":"clarify"}')
+        if scenario == "malformed":
+            return completion("private broken proposal")
+        if scenario == "conflict":
+            fields = {
+                "tenure_months": 22, "monthly_charges": 53.75,
+                "contract": "one-year", "internet_service": "dsl", "support_calls": 5,
+            }
+            return completion(json.dumps({"action": "predict_churn", "arguments": fields}))
+        if scenario == "gateway" or (scenario == "ml" and request.url.path == "/predict"):
+            return httpx.Response(503, text="private upstream diagnostic")
+        return downstream(request)
+
+    with service(respond) as http:
+        reply = chat(http)
+        text = scrape(http)
+    assert reply.status_code == http_status
+    assert paths == ["/v1/chat/completions"] + ["/predict"] * attempts
+    count = int(scenario == "ok")
+    if http_status == 200:
+        assert set(reply.json()) == {"answer", "tool_calls", "sources"}
+        assert len(reply.json()["tool_calls"]) == count
+    records = completed(config)
+    event, = prediction_events(caplog)
+    assert event == {
+        "trace_id": records[-1]["trace_id"],
+        "mode": "hybrid",
+        "route": "clarification" if scenario == "veto" else "prediction",
+        "validation": "valid",
+        "proposal": proposal,
+        "decision": decision,
+        "execution": execution,
+        "tool_attempts": attempts,
+        "tool_count": count,
+    }
+    assert {r["trace_id"] for r in records} == {event["trace_id"]}
+    assert value(text, "prediction_decisions_total", decision=decision) == 1
+    assert event["trace_id"] not in text
+    observed = json.dumps([records, event]) + text
+    for secret in (QUESTION, "private", "monthly_charges", "53.75", "one-year", ACTION):
+        assert secret not in observed
+
+
+def test_prediction_diagnostics_opt_in_and_isolated(config, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="uvicorn.error.agent_prediction")
+    monkeypatch.delenv("AGENT_PREDICTION_DIAGNOSTICS", raising=False)
+    with service() as http:
+        assert chat(http).status_code == 200
+        assert not prediction_events(caplog)
+        monkeypatch.setenv("AGENT_PREDICTION_DIAGNOSTICS", "1")
+        assert chat(http, "Contact person@example.invalid").json()["refused"]
+        assert chat(http, KNOWLEDGE).status_code == 200
+        assert not prediction_events(caplog)
+        assert chat(http, "Predict churn with 10 months tenure").json()["tool_calls"] == []
+        text = scrape(http)
+    event, = prediction_events(caplog)
+    assert event["validation"] == "validation_failed"
+    assert event["decision"] == "not_requested"
+    assert event["tool_attempts"] == event["tool_count"] == 0
+    assert value(text, "prediction_decisions_total", decision="authorized") == 1
+    assert value(text, "llm_calls_total", status="success") == 2
+    assert "person@example.invalid" not in caplog.text
+
+
+def test_diagnostic_log_failure_does_not_change_prediction(config, monkeypatch):
+    monkeypatch.setenv("AGENT_PREDICTION_DIAGNOSTICS", "1")
+
+    def fail(*args):
+        raise RuntimeError("private logging failure")
+
+    monkeypatch.setattr(agent_metrics._diagnostics, "info", fail)
+    with service() as http:
+        assert len(chat(http).json()["tool_calls"]) == 1
+        assert value(scrape(http), "tool_calls_total", status="success") == 1
